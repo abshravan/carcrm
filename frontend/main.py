@@ -1,0 +1,40 @@
+"""NiceGUI entrypoint.
+
+Runs as its own process alongside the API. Keeping them separate means the UI
+can be restarted, scaled or replaced without touching the backend.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from nicegui import ui
+
+from backend.core.logging import configure_logging
+from frontend.config import get_frontend_settings
+from frontend.pages import home
+
+logger = logging.getLogger(__name__)
+
+
+def main() -> None:
+    """Register pages and start the NiceGUI server."""
+    settings = get_frontend_settings()
+    configure_logging()
+
+    home.register()
+
+    logger.info(
+        "Starting UI on %s:%s → API %s", settings.host, settings.port, settings.api_base_url
+    )
+    ui.run(
+        title=settings.title,
+        host=settings.host,
+        port=settings.port,
+        reload=settings.reload,
+        show=False,
+        favicon="🔧",
+    )
+
+
+main()

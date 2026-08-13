@@ -1,0 +1,15 @@
+"""Aggregation point for all v1 routes.
+
+Each milestone adds one ``include_router`` line here. ``main.py`` mounts this
+single router under the configured prefix, so the version prefix is never
+repeated in individual route modules.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from backend.routers import health
+
+api_router = APIRouter()
+api_router.include_router(health.router)

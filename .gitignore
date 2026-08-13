@@ -1,0 +1,29 @@
+# Secrets
+.env
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Local storage (uploads land here from Milestone 14)
+/storage/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
