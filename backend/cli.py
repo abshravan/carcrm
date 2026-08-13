@@ -30,6 +30,7 @@ from backend.core.logging import configure_logging
 from backend.database.session import Database
 from backend.models.user import UserRole
 from backend.repositories.customer import CustomerRepository
+from backend.repositories.job import JobRepository
 from backend.repositories.kiosk_device import KioskDeviceRepository
 from backend.repositories.refresh_token import RefreshTokenRepository
 from backend.repositories.user import UserRepository
@@ -38,6 +39,7 @@ from backend.schemas.kiosk import KioskDeviceCreate
 from backend.schemas.user import UserCreate
 from backend.services.auth import AuthService
 from backend.services.customer import CustomerService
+from backend.services.job import JobService
 from backend.services.kiosk import KioskService
 from backend.services.vehicle import VehicleService
 
@@ -122,6 +124,12 @@ async def _enrol_kiosk(name: str, location: str | None) -> int:
                 vehicles=VehicleService(
                     vehicles=VehicleRepository(session),
                     customers=CustomerRepository(session),
+                    settings=settings,
+                ),
+                jobs=JobService(
+                    jobs=JobRepository(session),
+                    customers=CustomerRepository(session),
+                    vehicles=VehicleRepository(session),
                     settings=settings,
                 ),
                 settings=settings,

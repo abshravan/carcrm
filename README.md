@@ -4,10 +4,11 @@ A management system for a car body workshop: customers check in at a
 self-service kiosk, reception accepts the job, an advisor assigns a technician,
 and the customer follows progress through to delivery.
 
-**Status: Milestone 4 — customer kiosk.** Staff sign in and manage customers and
-vehicles; customers identify themselves at a self-service terminal, register if
-new, and choose the vehicle they have brought in. Turning that into a job
-request is Milestone 5.
+**Status: Milestone 5 — job creation.** The core loop works end to end: a
+customer walks up to the kiosk, is recognised by phone number, picks their
+vehicle and why it is in, and gets a job number. Staff see the request on the
+jobs screen and can book vehicles in themselves. Reception accepting and
+assigning the work is Milestone 6.
 
 ---
 
@@ -146,6 +147,12 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 | POST | `/api/v1/kiosk/lookup` | Kiosk | "Have we met?" by phone number |
 | POST | `/api/v1/kiosk/customers` | Kiosk | Customer registers themselves |
 | POST | `/api/v1/kiosk/vehicles` | Kiosk | Customer adds a vehicle |
+| POST | `/api/v1/kiosk/jobs` | Kiosk | Customer books their vehicle in |
+| GET | `/api/v1/jobs` | Any staff | List and search jobs |
+| GET | `/api/v1/jobs/visit-reasons` | Any staff | Selectable reasons |
+| GET | `/api/v1/jobs/by-reference/{ref}` | Any staff | Find by job number |
+| POST | `/api/v1/jobs` | Reception+ | Book a vehicle in |
+| POST | `/api/v1/jobs/{id}/cancel` | Reception+ | Withdraw a job |
 | GET | `/docs` | — | Swagger UI |
 
 "Kiosk" means an enrolled terminal presenting `X-Kiosk-Token`, not a signed-in

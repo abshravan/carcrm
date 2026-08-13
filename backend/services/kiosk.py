@@ -31,10 +31,12 @@ from backend.core.phone import normalise_phone
 from backend.core.rate_limit import SlidingWindowRateLimiter
 from backend.core.registration import format_registration_for_display
 from backend.models.customer import Customer
+from backend.models.job import Job, JobSource
 from backend.models.kiosk_device import KioskDevice
 from backend.models.vehicle import Vehicle
 from backend.repositories.kiosk_device import KioskDeviceRepository
 from backend.schemas.customer import CustomerCreate
+from backend.schemas.job import JobCreate, KioskJobCreate, VisitReasonOption
 from backend.schemas.kiosk import (
     KioskCustomerCreate,
     KioskDeviceCreate,
@@ -44,6 +46,7 @@ from backend.schemas.kiosk import (
 )
 from backend.schemas.vehicle import VehicleCreate
 from backend.services.customer import CustomerService
+from backend.services.job import JobService
 from backend.services.vehicle import VehicleService
 
 logger = logging.getLogger(__name__)
@@ -74,11 +77,13 @@ class KioskService:
         devices: KioskDeviceRepository,
         customers: CustomerService,
         vehicles: VehicleService,
+        jobs: JobService,
         settings: Settings,
     ) -> None:
         self._devices = devices
         self._customers = customers
         self._vehicles = vehicles
+        self._jobs = jobs
         self._region = settings.default_region
 
     # --- Device management (owner only) ----------------------------------
@@ -229,6 +234,42 @@ class KioskService:
         )
         logger.info("Vehicle added at kiosk", extra={"vehicle_id": str(vehicle.id)})
         return vehicle
+
+    def visit_reasons(self) -> list[VisitReasonOption]:
+        """Return the reasons a customer may choose at the terminal."""
+        return self._jobs.visit_reasons()
+
+    async def request_job(self, payload: KioskJobCreate) -> Job:
+        """Book a vehicle in from the terminal.
+
+        The customer is taken from the vehicle rather than from the request, so
+        a terminal cannot book a car in against somebody else. Everything after
+        that is the ordinary job service, which is what keeps the kiosk from
+        being a laxer route to the same record.
+
+        Raises:
+            NotFoundError: If the vehicle does not exist.
+            ConflictError: If the vehicle or its owner is archived, or the
+                vehicle already has an open job.
+            ValidationError: If the reason needs a description and none was given.
+        """
+        vehicle = await self._vehicles.get(payload.vehicle_id)
+
+        job = await self._jobs.create(
+            JobCreate(
+                customer_id=vehicle.customer_id,
+                vehicle_id=vehicle.id,
+                visit_reason=payload.visit_reason,
+                description=payload.description,
+            ),
+            source=JobSource.KIOSK,
+            created_by=None,
+        )
+        logger.info(
+            "Job requested at kiosk",
+            extra={"job_id": str(job.id), "reference": job.reference},
+        )
+        return job
 
     async def vehicles_for(self, customer_id: uuid.UUID) -> list[KioskVehicleSummary]:
         """Return the customer's vehicles as the kiosk shows them."""

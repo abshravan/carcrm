@@ -5,7 +5,7 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Five tables, through revision `0005_kiosk_devices`.
+Six tables, through revision `0006_jobs`.
 
 ### `users` — staff accounts
 
@@ -125,6 +125,43 @@ server-side state and discarded when the customer finishes; nothing about them
 persists on the device between visits. Milestone 5 introduces the job record
 that gives a visit a lasting identity.
 
+### `jobs` — one visit
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK |
+| `reference_number` | `bigint` | Unique; allocated from `job_reference_seq` |
+| `reference` | `varchar(20)` | Unique index. `J-00042` — what staff say aloud |
+| `customer_id` | `uuid` | FK → `customers.id`, RESTRICT, indexed |
+| `vehicle_id` | `uuid` | FK → `vehicles.id`, RESTRICT, indexed |
+| `visit_reason` | `visit_reason` enum | Why it is in |
+| `description` | `text` | The customer's own words; required for `other` |
+| `status` | `job_status` enum | Indexed — every dashboard filters on it |
+| `source` | `job_source` enum | `kiosk` or `reception` |
+| `created_by_user_id` | `uuid` | FK → `users.id`, **SET NULL**; null for kiosk jobs |
+| `cancellation_reason` | `text` | Why it was withdrawn |
+
+**Why a sequence.** Job numbers are spoken between staff, so a job needs a
+short identity alongside its UUID. `job_reference_seq` is the only way to hand
+out a monotonic number without two concurrent bookings colliding. It is global
+rather than reset per year: an annual reset needs either a scheduled task or a
+composite key, and `J-00042` is as sayable as `J-2026-0042`.
+
+SQLite has no sequences, so the unit-test path falls back to `MAX + 1`. That
+fallback is racy and exists only so the suite runs without a database server;
+production always takes the sequence branch, and the unique constraint is what
+makes the difference safe to reason about.
+
+**Why SET NULL on the author.** Staff leave. A departed receptionist must not
+block deleting their account, and must not take the job history with them —
+unlike the customer and vehicle, which are RESTRICT because they are the
+subject of the work.
+
+**The status vocabulary is complete, the transitions are not.** All six values
+exist in the enum from this migration, but Milestone 5 only moves a job between
+`requested` and `cancelled`. Naming the lifecycle once is data modelling; the
+alternative is an enum-altering migration at every milestone from 6 to 10.
+
 ### The target model, for context — the rest is not built yet:
 
 ```mermaid
@@ -145,7 +182,7 @@ erDiagram
 | `refresh_tokens` | 1 ✅ |
 | `customers` | 2 ✅ |
 | `vehicles` | 3 ✅ |
-| `jobs` | 5 |
+| `jobs` | 5 ✅ |
 | `job_assignments` | 8 |
 | `job_status_events` | 9 |
 | `notifications` | 11 |

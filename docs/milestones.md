@@ -10,7 +10,7 @@ before the milestone that needs it.
 | 2 | Customer management | ✅ Complete |
 | 3 | Vehicle management | ✅ Complete |
 | 4 | Customer kiosk | ✅ Complete |
-| 5 | Job creation | ⬜ Not started |
+| 5 | Job creation | ✅ Complete |
 | 6 | Reception dashboard | ⬜ Not started |
 | 7 | Workshop dashboard | ⬜ Not started |
 | 8 | Technician portal | ⬜ Not started |
@@ -292,6 +292,66 @@ auto-reset on the terminal.
   on screen until the next person presses Start again.
 - Rate limiting is per process, and applies only to kiosk lookup. The Milestone 1
   login gap is still open, though the limiter that would close it now exists.
+
+## Milestone 5 — Job creation
+
+**Delivered**
+
+- `jobs` table and `job_reference_seq`, revision `0006_jobs`
+- Human-readable references (`J-00042`) allocated without collision
+- Visit reasons served from the API, so kiosk and staff wording cannot drift
+- Booking in from reception, and from the kiosk by the customer themselves
+- Cancellation with a reason
+- Staff jobs screen: filters, search, book-in and cancel
+- Kiosk reason step and a confirmation showing the job number
+- 432 tests, 94% coverage
+
+**Design decisions**
+
+*Visit reasons are a fixed enum, not a lookup table.* Managing reasons is its
+own feature with its own admin screen. Until a workshop asks for that, an enum
+reads correctly in the API and the kiosk and costs one small migration to
+extend.
+
+*The whole status vocabulary is defined; only two transitions are implemented.*
+Naming the lifecycle once is data modelling. The alternative is a migration
+altering the enum type at every milestone from 6 to 10.
+
+*A sequence for references.* Job numbers are spoken aloud, so they need to be
+short and monotonic, and only a sequence hands them out without a race. Global
+rather than per-year: an annual reset needs a scheduled task or a composite key,
+and `J-00042` is as sayable as `J-2026-0042`.
+
+*The vehicle must belong to the customer.* This is the expensive silent
+failure — the work happens and the wrong person is called at handover. Both the
+API and the booking dialog enforce it, the dialog by only offering that
+customer's vehicles: a list you cannot get wrong beats an error you can.
+
+*One open job per vehicle.* A car cannot be in the workshop twice. The conflict
+names the existing job so staff go straight to it, and a closed job frees the
+vehicle to return.
+
+*SET NULL on the job's author, RESTRICT on customer and vehicle.* Staff leave,
+and a departed receptionist should not block deleting their account or take job
+history with them. The customer and vehicle are the subject of the work, so
+deleting them should fail loudly.
+
+*The kiosk derives the customer from the vehicle.* `POST /kiosk/jobs` takes only
+a vehicle, so a terminal cannot book a car in against somebody else.
+
+**Deliberately excluded**
+
+Accepting a job (Milestone 6), assigning a technician (7–8), progress updates
+(9), customer-facing tracking (10). The kiosk confirmation hands over to a
+human rather than pretending the job has been picked up.
+
+**Known gaps**
+
+- The `MAX + 1` reference fallback for SQLite is racy. It never runs in
+  production, but it is a footgun if anyone ever points the app at SQLite.
+- No estimated completion date on a job yet — that belongs with acceptance.
+- The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
+  still open.
 
 ## Target workflow
 

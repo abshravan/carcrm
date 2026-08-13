@@ -19,6 +19,7 @@ from fastapi import APIRouter, Query, Response, status
 from backend.api.deps import CurrentKiosk, KioskServiceDep, OwnerOnly, SettingsDep
 from backend.schemas.common import ErrorResponse, Page, PageMeta
 from backend.schemas.customer import CustomerRead
+from backend.schemas.job import JobRead, KioskJobCreate, VisitReasonOption
 from backend.schemas.kiosk import (
     KioskCustomerCreate,
     KioskDeviceCreate,
@@ -209,3 +210,40 @@ async def kiosk_customer_vehicles(
 ) -> list[KioskVehicleSummary]:
     """Return the vehicles the kiosk should offer for this customer."""
     return await service.vehicles_for(customer_id)
+
+
+@router.get(
+    "/visit-reasons",
+    response_model=list[VisitReasonOption],
+    summary="Reasons a customer can choose",
+    description="Served from the API so the kiosk wording cannot drift from the staff screens.",
+    responses=UNAUTHORISED,
+)
+async def kiosk_visit_reasons(
+    device: CurrentKiosk,  # noqa: ARG001 - presence is the authorisation
+    service: KioskServiceDep,
+) -> list[VisitReasonOption]:
+    """Return the selectable visit reasons."""
+    return service.visit_reasons()
+
+
+@router.post(
+    "/jobs",
+    response_model=JobRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Request a job at the terminal",
+    description=(
+        "Books the chosen vehicle in. The customer is taken from the vehicle, "
+        "so a terminal cannot book a car in against somebody else."
+    ),
+    responses={**UNAUTHORISED, **NOT_FOUND, **CONFLICT, 422: {"model": ErrorResponse}},
+)
+async def kiosk_request_job(
+    payload: KioskJobCreate,
+    device: CurrentKiosk,  # noqa: ARG001 - presence is the authorisation
+    service: KioskServiceDep,
+    settings: SettingsDep,
+) -> JobRead:
+    """Create a job request from the kiosk."""
+    job = await service.request_job(payload)
+    return JobRead.from_model(job, region=settings.default_region)

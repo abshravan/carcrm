@@ -49,6 +49,7 @@ class Step(Enum):
     NAME = auto()
     VEHICLE = auto()
     ADD_VEHICLE = auto()
+    REASON = auto()
     DONE = auto()
 
 
@@ -82,6 +83,7 @@ class KioskScreen:
         self._first_name: str | None = None
         self._vehicles: list[dict[str, Any]] = []
         self._chosen_vehicle: dict[str, Any] | None = None
+        self._job: dict[str, Any] | None = None
 
         self._body: ui.column
 
@@ -108,6 +110,7 @@ class KioskScreen:
         self._first_name = None
         self._vehicles = []
         self._chosen_vehicle = None
+        self._job = None
         self._render()
 
     def _render(self) -> None:
@@ -126,6 +129,8 @@ class KioskScreen:
                     self._render_vehicle_choice()
                 case Step.ADD_VEHICLE:
                     self._render_add_vehicle()
+                case Step.REASON:
+                    self._render_reason()
                 case Step.DONE:
                     self._render_done()
 
@@ -264,7 +269,7 @@ class KioskScreen:
 
     def _choose(self, vehicle: dict[str, Any]) -> None:
         self._chosen_vehicle = vehicle
-        self._step = Step.DONE
+        self._step = Step.REASON
         self._render()
 
     def _render_add_vehicle(self) -> None:
@@ -307,10 +312,11 @@ class KioskScreen:
                     return
 
                 self._chosen_vehicle = {
+                    "id": vehicle["id"],
                     "registration_display": vehicle["registration_display"],
                     "description": f"{vehicle['make']} {vehicle['model']}",
                 }
-                self._step = Step.DONE
+                self._step = Step.REASON
                 self._render()
 
             ui.button("Continue", icon="arrow_forward", on_click=submit).classes(
@@ -325,6 +331,90 @@ class KioskScreen:
         self._step = Step.VEHICLE
         self._render()
 
+    def _render_reason(self) -> None:
+        """Ask what the customer needs doing, then book the vehicle in."""
+        vehicle = self._chosen_vehicle or {}
+        with ui.card().classes(_PANEL_CLASSES):
+            ui.label("What do you need doing?").classes("text-3xl font-bold mb-2")
+            ui.label(
+                f"For your {vehicle.get('description', 'vehicle')} "
+                f"({vehicle.get('registration_display', '')})."
+            ).classes("text-lg opacity-70 mb-6")
+
+            options = ui.column().classes("w-full gap-3")
+            message = ui.label("").classes("text-xl text-red-700 font-semibold mt-4")
+
+            # "Something else" needs the customer to say what, so the box only
+            # appears once that reason is chosen.
+            detail = (
+                ui.textarea("Tell us a little more")
+                .props("outlined")
+                .classes("w-full text-xl mt-4")
+            )
+            detail.set_visibility(False)
+
+            async def submit(reason: dict[str, Any]) -> None:
+                """Send the job request."""
+                if reason["requires_description"] and not detail.value.strip():
+                    detail.set_visibility(True)
+                    message.set_text("Please tell us a little more.")
+                    return
+
+                body: dict[str, Any] = {
+                    "vehicle_id": vehicle.get("id"),
+                    "visit_reason": reason["value"],
+                    "description": detail.value.strip() or None,
+                }
+                try:
+                    self._job = await self._client.post("/kiosk/jobs", body)
+                except ApiError as exc:
+                    message.set_text(str(exc))
+                    return
+
+                self._step = Step.DONE
+                self._render()
+
+            # Holds the reason awaiting a description. A plain variable would
+            # be rebound inside the closure rather than shared with it.
+            selected: dict[str, Any] = {}
+
+            async def confirm_selected() -> None:
+                """Submit the reason that is waiting on a description."""
+                if selected:
+                    await submit(selected)
+
+            async def choose(reason: dict[str, Any]) -> None:
+                """Reveal the detail box for reasons that need it, or submit now."""
+                if reason["requires_description"]:
+                    selected.clear()
+                    selected.update(reason)
+                    detail.set_visibility(True)
+                    confirm.set_visibility(True)
+                    message.set_text("")
+                    return
+                await submit(reason)
+
+            confirm = ui.button(
+                "Continue", icon="arrow_forward", on_click=confirm_selected
+            ).classes(f"{_ACTION_CLASSES} w-full mt-4")
+            confirm.set_visibility(False)
+
+            async def load() -> None:
+                """Fetch the reasons from the API so the wording stays in one place."""
+                try:
+                    reasons = await self._client.get_list("/kiosk/visit-reasons")
+                except ApiError as exc:
+                    message.set_text(str(exc))
+                    return
+                options.clear()
+                with options:
+                    for reason in reasons:
+                        ui.button(reason["label"], on_click=lambda r=reason: choose(r)).classes(
+                            "w-full py-6 rounded-xl text-xl"
+                        ).props("outline")
+
+            ui.timer(0.1, load, once=True)
+
     def _render_done(self) -> None:
         """Confirm, and hand over to a human."""
         vehicle = self._chosen_vehicle or {}
@@ -337,12 +427,18 @@ class KioskScreen:
                 f"We have your {vehicle.get('description', 'vehicle')} "
                 f"({vehicle.get('registration_display', '')})."
             ).classes("text-xl text-center mt-2")
+            if self._job:
+                ui.label("Your job number").classes("text-lg text-center mt-6 opacity-70")
+                # The reference is what the customer quotes on the phone, so it
+                # is the largest thing on the screen after the tick.
+                ui.label(self._job["reference"]).classes(
+                    "text-5xl font-bold font-mono text-center tracking-wider"
+                )
+                ui.label(self._job["visit_reason_label"]).classes(
+                    "text-lg text-center mt-2 opacity-70"
+                )
             ui.label("Please take a seat — someone will be with you shortly.").classes(
                 "text-xl text-center mt-6 opacity-80"
-            )
-            # Honest about the seam: the job request itself is Milestone 5.
-            ui.label("Booking the job in is the next step for our team.").classes(
-                "text-sm text-center mt-8 opacity-50"
             )
             ui.button("Finish", icon="done", on_click=self._restart).classes(
                 f"{_ACTION_CLASSES} w-full mt-8"

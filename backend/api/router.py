@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from backend.routers import auth, customers, health, kiosk, vehicles
+from backend.routers import auth, customers, health, jobs, kiosk, vehicles
 
 api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(auth.router)
 api_router.include_router(customers.router)
 api_router.include_router(vehicles.router)
+api_router.include_router(jobs.router)
 api_router.include_router(kiosk.router)

@@ -60,9 +60,9 @@ Start with `make ui`, open <http://localhost:8080>.
 | # | Step | Expected | Observed |
 |---|---|---|---|
 | 22 | `make lint` | `All checks passed!` | ✅ |
-| 23 | `make typecheck` | `Success: no issues found in 87 source files` | ✅ |
+| 23 | `make typecheck` | `Success: no issues found in 95 source files` | ✅ |
 | 24 | `make test` | Unit tests pass, integration skipped | ✅ |
-| 25 | `pytest` with `CARCRM_TEST_DATABASE_URL` set | 367 passed, 94% coverage | ✅ |
+| 25 | `pytest` with `CARCRM_TEST_DATABASE_URL` set | 432 passed, 94% coverage | ✅ |
 
 ## Edge and failure cases covered by automated tests
 
@@ -416,6 +416,105 @@ Start with `make ui`, open <http://localhost:8080>.
 | Sliding window does not double at a boundary | `test_the_window_slides_rather_than_resetting` |
 | One busy terminal does not lock out another | `test_keys_are_counted_independently` |
 | Partial token match does not verify | `test_a_token_sharing_a_prefix_does_not_verify` |
+
+---
+
+# Milestone 5 — Job creation
+
+## Setup
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 163 | `alembic heads` | One head (`0006_jobs`) | ✅ |
+| 164 | `upgrade` → `downgrade base` → `upgrade` | 6 / 6 / 6 revisions | ✅ |
+| 165 | `alembic revision --autogenerate` | No drift | ✅ |
+| 166 | `SELECT last_value FROM job_reference_seq` | Sequence exists and advances | ✅ |
+
+## Booking in
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 167 | `POST /jobs` as reception | `201`, `J-00001`, "Awaiting reception" | ✅ |
+| 168 | Response author | Names the receptionist who booked it | ✅ |
+| 169 | A second job | Gets a different reference (`J-00002`) | ✅ |
+| 170 | Same vehicle again while open | `409` naming the existing job | ✅ |
+| 171 | Vehicle owned by another customer | `409` "belongs to Priya Sharma, not John Smith" | ✅ |
+| 172 | `other` with no description | `422` | ✅ |
+| 173 | Unknown visit reason | `422` | ✅ |
+| 174 | Technician tries to book in | `403` | ✅ |
+
+## Finding and filtering
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 175 | `GET /jobs/by-reference/j-00001` | Found, case-insensitive | ✅ |
+| 176 | `?search=cd56` | Matches on plate | ✅ |
+| 177 | `?search=sharma` | Matches on customer name | ✅ |
+| 178 | `?status=cancelled` | Filters correctly | ✅ |
+| 179 | `?status=requested&status=accepted` | Repeatable filter works | ✅ |
+| 180 | List ordering | Newest first | ✅ |
+
+## Cancelling
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 181 | Cancel with a reason | Status "Cancelled", reason recorded | ✅ |
+| 182 | Cancel again | `409` | ✅ |
+| 183 | Re-book the same vehicle after cancelling | Succeeds — cars come back | ✅ |
+
+## Kiosk
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 184 | `GET /kiosk/visit-reasons` | The same six reasons as staff see | ✅ |
+| 185 | Register → add vehicle → book in, all at the terminal | `J-00003`, source `kiosk`, no author | ✅ |
+| 186 | Customer on a kiosk job | Derived from the vehicle, not the request | ✅ |
+| 187 | Kiosk token on `GET /jobs` | `401` | ✅ |
+| 188 | Staff list | Shows the kiosk job alongside reception's | ✅ |
+
+## Staff UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 189 | Open Jobs | References, status badges, kiosk flag | ✅ |
+| 190 | Default "Open" filter | Cancelled job hidden | ✅ |
+| 191 | "All" filter | Cancelled job appears | ✅ |
+| 192 | Search by plate | Filters the list | ✅ |
+| 193 | Book-in dialog, customer with no vehicles | "no vehicles registered" | ✅ |
+| 194 | Book-in dialog, customer with vehicles | **Only that customer's** vehicles offered | ✅ |
+| 195 | Submit with no vehicle chosen | "Choose the vehicle" caught locally | ✅ |
+| 196 | Submit with no reason | "Choose why it is in" caught locally | ✅ |
+| 197 | Book in a vehicle that already has an open job | API refusal shown in the dialog | ✅ |
+| 198 | Browser console | No JavaScript errors | ✅ |
+
+## Kiosk UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 199 | Choose a vehicle | "What do you need doing?" with six reasons | ✅ |
+| 200 | Reason wording | Comes from the API, not hardcoded | ✅ |
+| 201 | "Something else" then Continue | Demands a description first | ✅ |
+| 202 | Complete a booking | "Thank you, Marcus" with `J-00005` shown large | ✅ |
+| 203 | Vehicle already booked in | "already open" shown at the terminal | ✅ |
+| 204 | Browser console | No JavaScript errors | ✅ |
+
+## Milestone 5 edge and failure cases covered by automated tests
+
+| Case | Test |
+|---|---|
+| Vehicle belonging to another customer | `test_a_vehicle_belonging_to_someone_else_is_rejected` |
+| Second open job for one vehicle | `test_a_second_open_job_for_one_vehicle_is_rejected` |
+| A car may return once its job is closed | `test_a_vehicle_can_return_after_its_job_is_closed` |
+| Archived customer or vehicle | `test_an_archived_customer_cannot_book_work`, `test_an_archived_vehicle_cannot_be_booked_in` |
+| "Something else" without detail | `test_other_without_a_description_is_rejected` |
+| References never repeat | `test_references_do_not_repeat` |
+| Kiosk job has no staff author | `test_a_kiosk_job_has_no_author` |
+| Kiosk customer derived from the vehicle | `test_the_customer_comes_from_the_vehicle` |
+| Kiosk obeys the same rules as reception | `test_the_kiosk_gets_the_same_rules_as_reception` |
+| Kiosk token cannot list or cancel jobs | `test_a_kiosk_token_cannot_reach_the_staff_job_list`, `test_a_kiosk_token_cannot_cancel_a_job` |
+| Delivered jobs cannot be cancelled | `test_a_delivered_job_cannot_be_cancelled` |
+| Reference lookup is case-insensitive | `test_reference_lookup_is_case_insensitive` |
+| Relations load for every list row | `test_relations_load_for_every_row` |
 
 ## Not verified in this environment
 

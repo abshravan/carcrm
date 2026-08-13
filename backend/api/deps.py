@@ -21,6 +21,7 @@ from backend.database.session import Database
 from backend.models.kiosk_device import KioskDevice
 from backend.models.user import User, UserRole
 from backend.repositories.customer import CustomerRepository
+from backend.repositories.job import JobRepository
 from backend.repositories.kiosk_device import KioskDeviceRepository
 from backend.repositories.refresh_token import RefreshTokenRepository
 from backend.repositories.user import UserRepository
@@ -28,6 +29,7 @@ from backend.repositories.vehicle import VehicleRepository
 from backend.services.auth import AuthenticationError, AuthService
 from backend.services.customer import CustomerService
 from backend.services.health import HealthService
+from backend.services.job import JobService
 from backend.services.kiosk import DeviceNotAuthorisedError, KioskService
 from backend.services.vehicle import VehicleService
 
@@ -166,6 +168,19 @@ def get_vehicle_service(session: SessionDep, settings: SettingsDep) -> VehicleSe
 VehicleServiceDep = Annotated[VehicleService, Depends(get_vehicle_service)]
 
 
+def get_job_service(session: SessionDep, settings: SettingsDep) -> JobService:
+    """Construct the job service with its repositories for this request."""
+    return JobService(
+        jobs=JobRepository(session),
+        customers=CustomerRepository(session),
+        vehicles=VehicleRepository(session),
+        settings=settings,
+    )
+
+
+JobServiceDep = Annotated[JobService, Depends(get_job_service)]
+
+
 # --- Kiosk ---------------------------------------------------------------
 
 # A terminal presents a long-lived device token, not a user's bearer token.
@@ -188,6 +203,7 @@ def get_kiosk_service(session: SessionDep, settings: SettingsDep) -> KioskServic
         devices=KioskDeviceRepository(session),
         customers=get_customer_service(session, settings),
         vehicles=get_vehicle_service(session, settings),
+        jobs=get_job_service(session, settings),
         settings=settings,
     )
 

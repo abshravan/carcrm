@@ -58,24 +58,40 @@ class ApiClient:
         self._device_token = device_token
 
     async def get(self, path: str) -> dict[str, Any]:
-        """Issue a GET request and return the decoded JSON body."""
-        return await self._request("GET", path)
+        """Issue a GET request and return the decoded JSON object."""
+        body = await self._request("GET", path)
+        if not isinstance(body, dict):
+            msg = f"Expected a JSON object from {path}"
+            raise ApiError(msg)
+        return body
+
+    async def get_list(self, path: str) -> list[dict[str, Any]]:
+        """Issue a GET request for an endpoint that returns a JSON array.
+
+        Separate from :meth:`get` so the shape is visible at the call site
+        rather than being discovered at runtime.
+        """
+        body = await self._request("GET", path)
+        if not isinstance(body, list):
+            msg = f"Expected a JSON array from {path}"
+            raise ApiError(msg)
+        return body
 
     async def post(self, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Issue a POST request and return the decoded JSON body.
+        """Issue a POST request and return the decoded JSON object.
 
         A ``204 No Content`` response yields an empty dict rather than failing
         to decode.
         """
-        return await self._request("POST", path, payload)
+        body = await self._request("POST", path, payload)
+        return body if isinstance(body, dict) else {}
 
     async def patch(self, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Issue a PATCH request and return the decoded JSON body."""
-        return await self._request("PATCH", path, payload)
+        """Issue a PATCH request and return the decoded JSON object."""
+        body = await self._request("PATCH", path, payload)
+        return body if isinstance(body, dict) else {}
 
-    async def _request(
-        self, method: str, path: str, payload: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
+    async def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
         """Perform a request, translating every failure into :class:`ApiError`."""
         url = f"{self._base_url}/{path.lstrip('/')}"
         headers: dict[str, str] = {}
@@ -97,8 +113,7 @@ class ApiClient:
 
         if response.status_code == httpx.codes.NO_CONTENT or not response.content:
             return {}
-        data: dict[str, Any] = response.json()
-        return data
+        return response.json()
 
     @staticmethod
     def _from_response(exc: httpx.HTTPStatusError) -> ApiError:

@@ -1,0 +1,143 @@
+"""Job model.
+
+A job is one visit: this customer brought this vehicle in for this reason. It
+is the record the rest of the system hangs off — Milestone 6 accepts it,
+Milestone 7 assigns it, Milestone 9 tracks its progress, Milestone 13 reports
+on it.
+"""
+
+from __future__ import annotations
+
+import enum
+import uuid
+from typing import TYPE_CHECKING
+
+from sqlalchemy import BigInteger, Enum, ForeignKey, Index, String, Text, Uuid
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from backend.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+
+if TYPE_CHECKING:
+    from backend.models.customer import Customer
+    from backend.models.user import User
+    from backend.models.vehicle import Vehicle
+
+# The reference sequence, created by migration 0006. Referenced by name in the
+# repository rather than declared on the column, because the value is needed in
+# Python to build the human-readable reference.
+JOB_REFERENCE_SEQUENCE = "job_reference_seq"
+
+
+class VisitReason(enum.StrEnum):
+    """Why the vehicle was brought in.
+
+    A fixed set rather than a lookup table. Managing reasons is its own feature
+    with its own admin screen; until a workshop asks for that, an enum is the
+    simpler thing that reads correctly in the API and the kiosk. Adding a
+    member later is one small migration.
+    """
+
+    ACCIDENT_REPAIR = "accident_repair"
+    DENT_OR_SCRATCH = "dent_or_scratch"
+    PAINTWORK = "paintwork"
+    INSURANCE_CLAIM = "insurance_claim"
+    ESTIMATE_ONLY = "estimate_only"
+    OTHER = "other"
+
+
+class JobStatus(enum.StrEnum):
+    """Where a job has got to.
+
+    The whole vocabulary is declared here even though Milestone 5 only *moves*
+    a job between ``REQUESTED`` and ``CANCELLED``. Naming the lifecycle once is
+    data modelling, not building ahead: the alternative is a migration altering
+    the enum type at every milestone from 6 to 10.
+    """
+
+    REQUESTED = "requested"  # created; nobody has looked at it yet
+    ACCEPTED = "accepted"  # reception took it in — Milestone 6
+    IN_PROGRESS = "in_progress"  # a technician is working on it — Milestone 8
+    READY = "ready"  # work finished, awaiting collection — Milestone 9
+    DELIVERED = "delivered"  # handed back to the customer — Milestone 9
+    CANCELLED = "cancelled"  # withdrawn before completion
+
+
+class JobSource(enum.StrEnum):
+    """Where the request came from.
+
+    Recorded now because it is free at creation time and impossible to
+    reconstruct later. Milestone 13 will want to know how much of the workload
+    arrives through the kiosk.
+    """
+
+    KIOSK = "kiosk"
+    RECEPTION = "reception"
+
+
+class Job(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One visit by one vehicle."""
+
+    __tablename__ = "jobs"
+    __table_args__ = (
+        # The reception and workshop dashboards both filter by status, usually
+        # narrowed to one customer or vehicle.
+        Index("ix_jobs_status", "status"),
+        Index("ix_jobs_customer_id", "customer_id"),
+        Index("ix_jobs_vehicle_id", "vehicle_id"),
+    )
+
+    # Staff say job numbers out loud — "where are we on J-00042?" — so the
+    # record needs a short human-readable identity alongside its UUID.
+    reference_number: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    reference: Mapped[str] = mapped_column(String(20), unique=True, index=True, nullable=False)
+
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("customers.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("vehicles.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+
+    visit_reason: Mapped[VisitReason] = mapped_column(
+        Enum(VisitReason, name="visit_reason", values_callable=lambda e: [m.value for m in e]),
+        nullable=False,
+    )
+    # What the customer actually said, in their words. Required for OTHER,
+    # optional otherwise — enforced in the service, where the rule is readable.
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    status: Mapped[JobStatus] = mapped_column(
+        Enum(JobStatus, name="job_status", values_callable=lambda e: [m.value for m in e]),
+        nullable=False,
+        default=JobStatus.REQUESTED,
+    )
+    source: Mapped[JobSource] = mapped_column(
+        Enum(JobSource, name="job_source", values_callable=lambda e: [m.value for m in e]),
+        nullable=False,
+    )
+
+    # Null when the request came from the kiosk: no member of staff created it.
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    customer: Mapped[Customer] = relationship(lazy="raise")
+    vehicle: Mapped[Vehicle] = relationship(lazy="raise")
+    created_by: Mapped[User | None] = relationship(lazy="raise")
+
+    @property
+    def is_open(self) -> bool:
+        """Return ``True`` while the job is still live work."""
+        return self.status not in {JobStatus.DELIVERED, JobStatus.CANCELLED}
+
+    def __repr__(self) -> str:
+        """Return a debug representation."""
+        return f"<Job {self.reference} {self.status.value}>"

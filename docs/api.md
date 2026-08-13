@@ -253,6 +253,58 @@ archived-customer rule all apply identically. A device token gets `401` on
 every staff endpoint, and a staff bearer token gets `401` on `/kiosk/me` —
 both are covered by tests.
 
+## Endpoints — jobs
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/jobs/visit-reasons` | Any staff | Selectable reasons, with wording |
+| GET | `/jobs` | Any staff | List and search (`?search=`, `?status=`, `?customer_id=`) |
+| GET | `/jobs/by-reference/{ref}` | Any staff | Find by job number, case-insensitive |
+| GET | `/jobs/{id}` | Any staff | One job |
+| POST | `/jobs` | Reception+ | Book a vehicle in |
+| POST | `/jobs/{id}/cancel` | Reception+ | Withdraw a job |
+| GET | `/kiosk/visit-reasons` | Kiosk | The same list, for the terminal |
+| POST | `/kiosk/jobs` | Kiosk | Customer books their own vehicle in |
+
+`status` is repeatable: `?status=requested&status=accepted`.
+
+### The rules that matter
+
+**The vehicle must belong to the customer.** Booking a car in against the wrong
+person is the expensive silent failure — the work happens, and the wrong person
+is called at handover. Rejected with `409` naming the real owner.
+
+**One open job per vehicle.** A car cannot be in the workshop twice at once,
+and two open jobs for one plate means two people tracking the same repair. The
+`409` carries the existing job's reference so staff can go straight to it. Once
+that job is closed, the vehicle can come back.
+
+**Archived customers and vehicles cannot be booked in.** Archiving is how staff
+retire a record; booking work against one would quietly resurrect it.
+
+**"Something else" needs a description.** It tells reception nothing on its own.
+
+**The kiosk derives the customer from the vehicle.** `POST /kiosk/jobs` takes
+only `vehicle_id`, so a terminal cannot book a car in against somebody else.
+
+### Visit reasons are served, not hardcoded
+
+`GET /jobs/visit-reasons` and `GET /kiosk/visit-reasons` return the same list:
+
+```json
+[{ "value": "other", "label": "Something else", "requires_description": true }]
+```
+
+One place decides the wording, so the kiosk and the staff screens cannot drift.
+
+### Status vocabulary
+
+`requested`, `accepted`, `in_progress`, `ready`, `delivered`, `cancelled`. All
+six are defined, but Milestone 5 only implements creation (`requested`) and
+cancellation. Accepting, assigning and completing arrive with the screens that
+do them. A delivered job cannot be cancelled — that would rewrite history
+rather than withdraw a request.
+
 ## Conventions
 
 ### Status codes
