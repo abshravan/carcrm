@@ -171,6 +171,10 @@ class JobScreen:
                 )
                 if job["description"]:
                     ui.label(job["description"]).classes("text-sm opacity-60 italic")
+                if job["estimated_completion"]:
+                    ui.label(f"Due {job['estimated_completion']}").classes("text-sm opacity-70")
+                if job["accepted_by_name"]:
+                    ui.label(f"Accepted by {job['accepted_by_name']}").classes("text-xs opacity-60")
 
             if self._may_edit and job["status"] not in {"cancelled", "delivered"}:
                 ui.button(icon="cancel", on_click=lambda j=job: self._open_cancel_dialog(j)).props(

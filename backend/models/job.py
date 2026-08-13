@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import enum
 import uuid
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Enum, ForeignKey, Index, String, Text, Uuid
+from sqlalchemy import BigInteger, Date, DateTime, Enum, ForeignKey, Index, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -74,6 +75,29 @@ class JobSource(enum.StrEnum):
     RECEPTION = "reception"
 
 
+# Jobs that still represent live work. Used by the "one open job per vehicle"
+# rule, the dashboard counts and the overdue check, so it is named once.
+OPEN_STATUSES: frozenset[JobStatus] = frozenset(
+    {JobStatus.REQUESTED, JobStatus.ACCEPTED, JobStatus.IN_PROGRESS, JobStatus.READY}
+)
+
+
+# What each status may become. Declared as data rather than scattered through
+# ``if`` statements: from here to Milestone 9 the lifecycle grows one step at a
+# time, and a table is far easier to review than a chain of conditionals.
+#
+# Cancellation is reachable from every live state and from none of the closed
+# ones — a delivered job cannot be withdrawn, only recorded.
+ALLOWED_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
+    JobStatus.REQUESTED: frozenset({JobStatus.ACCEPTED, JobStatus.CANCELLED}),
+    JobStatus.ACCEPTED: frozenset({JobStatus.IN_PROGRESS, JobStatus.CANCELLED}),
+    JobStatus.IN_PROGRESS: frozenset({JobStatus.READY, JobStatus.CANCELLED}),
+    JobStatus.READY: frozenset({JobStatus.DELIVERED, JobStatus.CANCELLED}),
+    JobStatus.DELIVERED: frozenset(),
+    JobStatus.CANCELLED: frozenset(),
+}
+
+
 class Job(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """One visit by one vehicle."""
 
@@ -127,11 +151,27 @@ class Job(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=True,
     )
 
+    # --- Acceptance (Milestone 6) ----------------------------------------
+    # Recorded rather than inferred from updated_at: reception needs to know
+    # who took a job in and when, long after the row has been touched again.
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # A date, not a timestamp: the answer to "when will it be ready?" is a day,
+    # and pretending to an hour would be a promise the workshop cannot keep.
+    estimated_completion: Mapped[date | None] = mapped_column(Date, nullable=True)
+
     cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     customer: Mapped[Customer] = relationship(lazy="raise")
     vehicle: Mapped[Vehicle] = relationship(lazy="raise")
-    created_by: Mapped[User | None] = relationship(lazy="raise")
+    created_by: Mapped[User | None] = relationship(lazy="raise", foreign_keys=[created_by_user_id])
+    accepted_by: Mapped[User | None] = relationship(
+        lazy="raise", foreign_keys=[accepted_by_user_id]
+    )
 
     @property
     def is_open(self) -> bool:

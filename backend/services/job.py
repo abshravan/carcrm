@@ -8,23 +8,39 @@ Three rules carry the weight:
   retire a record;
 * "something else" needs the customer to say what.
 
-Everything else here is bookkeeping around the status field, and Milestone 5
-deliberately implements only two of its transitions.
+Status changes all go through one guard reading the transition table in the
+model, so each milestone adds a step without adding a new way to get the
+lifecycle wrong.
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, date, datetime
 
 from backend.core.config import Settings
 from backend.core.exceptions import ConflictError, NotFoundError, ValidationError
-from backend.models.job import Job, JobSource, JobStatus, VisitReason
+from backend.models.job import (
+    ALLOWED_TRANSITIONS,
+    OPEN_STATUSES,
+    Job,
+    JobSource,
+    JobStatus,
+    VisitReason,
+)
 from backend.models.user import User
 from backend.repositories.customer import CustomerRepository
 from backend.repositories.job import JobRepository
 from backend.repositories.vehicle import VehicleRepository
-from backend.schemas.job import VISIT_REASON_LABELS, JobCreate, VisitReasonOption
+from backend.schemas.job import (
+    JOB_STATUS_LABELS,
+    VISIT_REASON_LABELS,
+    JobCreate,
+    JobStatusCount,
+    JobSummary,
+    VisitReasonOption,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +53,7 @@ REFERENCE_DIGITS = 5
 
 
 class JobService:
-    """Creating, finding and cancelling jobs."""
+    """Creating, finding, accepting and cancelling jobs."""
 
     def __init__(
         self,
@@ -180,24 +196,15 @@ class JobService:
     async def cancel(self, job_id: uuid.UUID, *, reason: str | None = None) -> Job:
         """Withdraw a job.
 
-        The only status change Milestone 5 implements besides creation.
-        Accepting, assigning and completing arrive with the screens that do
-        them, in Milestones 6 to 9.
+        Reachable from any live status. Assigning and completing arrive with
+        the screens that do them, in Milestones 7 to 9.
 
         Raises:
             NotFoundError: If no such job exists.
             ConflictError: If the job has already been delivered or cancelled.
         """
         job = await self.get(job_id)
-
-        if job.status is JobStatus.CANCELLED:
-            msg = f"{job.reference} is already cancelled"
-            raise ConflictError(msg, details={"job_id": str(job_id)})
-        if job.status is JobStatus.DELIVERED:
-            # Cancelling finished work would rewrite history rather than
-            # withdraw a request.
-            msg = f"{job.reference} has already been delivered and cannot be cancelled"
-            raise ConflictError(msg, details={"job_id": str(job_id)})
+        self._require_transition(job, JobStatus.CANCELLED)
 
         job.status = JobStatus.CANCELLED
         job.cancellation_reason = " ".join(reason.split()) if reason else None
@@ -205,7 +212,120 @@ class JobService:
         logger.info("Job cancelled", extra={"job_id": str(job_id), "reference": job.reference})
         return await self.get(job_id)
 
+    async def accept(
+        self,
+        job_id: uuid.UUID,
+        *,
+        accepted_by: User,
+        estimated_completion: date | None = None,
+    ) -> Job:
+        """Take a job in.
+
+        Reception's first action on a request: it moves the job out of the
+        queue and records who is answerable for it.
+
+        Raises:
+            NotFoundError: If no such job exists.
+            ConflictError: If the job is not awaiting reception.
+            ValidationError: If the estimated completion date is in the past.
+        """
+        job = await self.get(job_id)
+        self._require_transition(job, JobStatus.ACCEPTED)
+
+        if estimated_completion is not None:
+            self._require_future_date(estimated_completion)
+
+        job.status = JobStatus.ACCEPTED
+        job.accepted_at = datetime.now(UTC)
+        job.accepted_by_user_id = accepted_by.id
+        if estimated_completion is not None:
+            job.estimated_completion = estimated_completion
+
+        await self._jobs.save(job)
+        logger.info(
+            "Job accepted",
+            extra={"job_id": str(job_id), "reference": job.reference},
+        )
+        return await self.get(job_id)
+
+    async def set_estimated_completion(
+        self, job_id: uuid.UUID, *, estimated_completion: date | None
+    ) -> Job:
+        """Set or clear when the customer can expect the vehicle back.
+
+        Separate from acceptance because reception frequently cannot promise a
+        day until the vehicle has been looked at, and a promise made late is
+        better than one invented early.
+
+        Raises:
+            NotFoundError: If no such job exists.
+            ConflictError: If the job is already closed.
+            ValidationError: If the date is in the past.
+        """
+        job = await self.get(job_id)
+
+        if job.status not in OPEN_STATUSES:
+            msg = f"{job.reference} is closed — its estimate cannot be changed"
+            raise ConflictError(msg, details={"job_id": str(job_id)})
+
+        if estimated_completion is not None:
+            self._require_future_date(estimated_completion)
+
+        job.estimated_completion = estimated_completion
+        await self._jobs.save(job)
+        logger.info("Job estimate updated", extra={"job_id": str(job_id)})
+        return await self.get(job_id)
+
+    async def summary(self, *, today: date | None = None) -> JobSummary:
+        """Return the counts a reception dashboard opens with."""
+        counts = await self._jobs.count_by_status()
+        overdue = await self._jobs.count_overdue(today=today or datetime.now(UTC).date())
+
+        return JobSummary(
+            counts=[
+                JobStatusCount(status=status, label=JOB_STATUS_LABELS[status], count=count)
+                for status, count in counts.items()
+            ],
+            awaiting_reception=counts[JobStatus.REQUESTED],
+            open_total=sum(counts[status] for status in OPEN_STATUSES),
+            overdue=overdue,
+        )
+
     # --- Internals -------------------------------------------------------
+
+    @staticmethod
+    def _require_transition(job: Job, to: JobStatus) -> None:
+        """Reject a status change the lifecycle does not allow.
+
+        One guard for every transition, reading from the table in the model, so
+        Milestones 7 to 9 add steps without adding new ways to get this wrong.
+        """
+        if to in ALLOWED_TRANSITIONS[job.status]:
+            return
+
+        if job.status is to:
+            msg = f"{job.reference} is already {JOB_STATUS_LABELS[to].lower()}"
+        else:
+            msg = (
+                f"{job.reference} is {JOB_STATUS_LABELS[job.status].lower()} and "
+                f"cannot become {JOB_STATUS_LABELS[to].lower()}"
+            )
+        raise ConflictError(
+            msg,
+            details={
+                "job_id": str(job.id),
+                "status": job.status.value,
+                "attempted": to.value,
+            },
+        )
+
+    @staticmethod
+    def _require_future_date(when: date) -> None:
+        """Reject an estimated completion date that has already passed."""
+        today = datetime.now(UTC).date()
+        if when < today:
+            msg = "The estimated completion date cannot be in the past"
+            raise ValidationError(msg, details={"estimated_completion": when.isoformat()})
 
     @staticmethod
     def _require_description_when_needed(reason: VisitReason, description: str | None) -> None:
@@ -220,14 +340,8 @@ class JobService:
         A car cannot be in the workshop twice at once, and two open jobs for
         one plate means two people tracking the same repair.
         """
-        open_statuses = [
-            JobStatus.REQUESTED,
-            JobStatus.ACCEPTED,
-            JobStatus.IN_PROGRESS,
-            JobStatus.READY,
-        ]
         existing, _ = await self._jobs.search(
-            vehicle_id=vehicle_id, statuses=open_statuses, limit=1
+            vehicle_id=vehicle_id, statuses=sorted(OPEN_STATUSES), limit=1
         )
         if existing:
             open_job = existing[0]

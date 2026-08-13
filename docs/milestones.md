@@ -353,6 +353,83 @@ human rather than pretending the job has been picked up.
 - The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
   still open.
 
+## Milestone 6 — Reception dashboard
+
+**Delivered**
+
+- Acceptance columns on `jobs` — `accepted_at`, `accepted_by_user_id`,
+  `estimated_completion` — revision `0007_job_acceptance`
+- `ALLOWED_TRANSITIONS`, the lifecycle expressed as a table rather than as
+  scattered conditionals
+- `GET /jobs/summary` — the counts a dashboard opens with, including overdue
+- `POST /jobs/{id}/accept` — reception takes a job in, optionally promising a day
+- `PATCH /jobs/{id}/estimate` — set or clear that promise later
+- `/reception`: headline counts, the untaken queue, and accept in one tap
+- A role guard on the page, and the first frontend test suite behind it
+- 470 tests, 4 skipped
+
+**Design decisions**
+
+*The transition table lives in the model, and one guard reads it.* Milestones 7
+to 9 each add a step to the same lifecycle. A table of allowed transitions is
+reviewable at a glance; the chain of `if` statements it replaces is not, and
+every milestone that grew it would add another way to get the lifecycle wrong.
+
+*Acceptance is recorded, not inferred.* `accepted_at` duplicates nothing —
+`updated_at` moves every time the row is touched, so by the time a technician
+has updated the job twice it can no longer answer "when did we take this in?".
+The same goes for `accepted_by_user_id` against `created_by_user_id`: the person
+who typed the booking in is often not the person answerable for it.
+
+*`estimated_completion` is a `Date`, not a timestamp.* The answer to "when will
+it be ready?" is a day. Storing an hour would invite the UI to display one, and
+that is a promise the workshop cannot keep.
+
+*Setting the estimate is a separate endpoint from accepting it.* Reception
+frequently cannot promise a day until the vehicle has been looked at. Forcing
+the date into the accept call would mean either blocking acceptance or inventing
+a date, and a promise made late beats one invented early.
+
+*A past date is rejected, but an existing one is allowed to age.* You cannot
+promise yesterday. A job whose promised day has passed is exactly what "overdue"
+means, so the check is on the input, never on the stored value.
+
+*The Overdue tile appears only when the count is non-zero.* A number that reads
+zero every day teaches people to stop looking at it — so when it does appear, it
+is new information rather than furniture.
+
+*The page polls every 20 seconds.* Kiosk requests arrive without warning, and a
+receptionist should not have to press reload to notice a customer standing at
+the counter. Twenty seconds is short enough to catch a walk-up while they are
+still there and long enough that an idle screen is not hammering the API.
+WebSockets are Milestone 11's job, and would be the wrong first answer for one
+screen polling two endpoints.
+
+*The dashboard is guarded by role, unlike the jobs screen.* A technician needs
+to read every job, so `/jobs` is open to them. This page is phrased as
+reception's own worklist — "Awaiting you", "You are up to date" — and showing it
+to somebody else is a screen describing the wrong person's job. The guard is
+presentation only; the API enforces the same rules independently.
+
+**Deliberately excluded**
+
+Assigning a technician (Milestone 7), the technician's own screen (8), progress
+updates (9), customer-facing tracking (10), live push instead of polling (11).
+An accepted job sits in "Accepted" until Milestone 7 gives somebody a way to
+move it on.
+
+**Known gaps**
+
+- Any signed-in user can read `GET /jobs/summary`. That is intentional — the
+  counts are not sensitive and Milestones 7 and 12 want them — but it means the
+  role restriction on the *page* has no API counterpart.
+- Polling, not push. Two requests per client every 20 seconds is fine for one
+  workshop and would not be for fifty.
+- No audit trail beyond the latest acceptance: re-accepting is impossible, so
+  nothing is lost yet, but Milestone 9's progress updates will need real history.
+- The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
+  still open.
+
 ## Target workflow
 
 The flow every later milestone builds toward:

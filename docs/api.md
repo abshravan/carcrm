@@ -258,15 +258,22 @@ both are covered by tests.
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/jobs/visit-reasons` | Any staff | Selectable reasons, with wording |
+| GET | `/jobs/summary` | Any staff | Counts by status, plus open and overdue totals |
 | GET | `/jobs` | Any staff | List and search (`?search=`, `?status=`, `?customer_id=`) |
 | GET | `/jobs/by-reference/{ref}` | Any staff | Find by job number, case-insensitive |
 | GET | `/jobs/{id}` | Any staff | One job |
 | POST | `/jobs` | Reception+ | Book a vehicle in |
 | POST | `/jobs/{id}/cancel` | Reception+ | Withdraw a job |
+| POST | `/jobs/{id}/accept` | Reception+ | Take a job in, optionally promising a day |
+| PATCH | `/jobs/{id}/estimate` | Reception+ | Set or clear the estimated completion date |
 | GET | `/kiosk/visit-reasons` | Kiosk | The same list, for the terminal |
 | POST | `/kiosk/jobs` | Kiosk | Customer books their own vehicle in |
 
 `status` is repeatable: `?status=requested&status=accepted`.
+
+The literal paths are declared before `/jobs/{id}`, so `summary` is never parsed
+as a UUID. FastAPI matches in declaration order, which makes that ordering load
+bearing rather than cosmetic — there is a test pinning it.
 
 ### The rules that matter
 
@@ -297,13 +304,57 @@ only `vehicle_id`, so a terminal cannot book a car in against somebody else.
 
 One place decides the wording, so the kiosk and the staff screens cannot drift.
 
-### Status vocabulary
+### Status vocabulary and transitions
 
-`requested`, `accepted`, `in_progress`, `ready`, `delivered`, `cancelled`. All
-six are defined, but Milestone 5 only implements creation (`requested`) and
-cancellation. Accepting, assigning and completing arrive with the screens that
-do them. A delivered job cannot be cancelled — that would rewrite history
-rather than withdraw a request.
+`requested`, `accepted`, `in_progress`, `ready`, `delivered`, `cancelled`. What
+each may become is declared as a table in the model and enforced by one guard:
+
+| From | May become |
+|---|---|
+| `requested` | `accepted`, `cancelled` |
+| `accepted` | `in_progress`, `cancelled` |
+| `in_progress` | `ready`, `cancelled` |
+| `ready` | `delivered`, `cancelled` |
+| `delivered` | — |
+| `cancelled` | — |
+
+Milestone 6 implements creation, acceptance and cancellation. Starting work,
+finishing it and handing the vehicle back arrive with the screens that do them.
+A delivered job cannot be cancelled — that would rewrite history rather than
+withdraw a request.
+
+A rejected transition returns `409` and says what is wrong in the workshop's
+own words rather than the enum's: *"J-00042 is already accepted"*, or *"J-00042
+is cancelled and cannot become accepted"*.
+
+### Accepting a job
+
+`POST /jobs/{id}/accept` takes an optional date:
+
+```json
+{ "estimated_completion": "2026-08-20" }
+```
+
+Omit it, or send `null`, when reception cannot promise a day yet — that is the
+common case at the counter, and `PATCH /jobs/{id}/estimate` sets it later. The
+same endpoint clears it again with `null`.
+
+`accepted_at` and the accepting user are recorded on the row rather than
+inferred from `updated_at`, which moves every time the job is touched.
+
+**Dates may not be in the past.** You cannot promise yesterday, so `422`. The
+check is on the input only — a stored date that has since passed is exactly what
+`overdue` counts, so it is never rejected retroactively, and closed jobs are
+excluded from the count entirely.
+
+### The summary
+
+`GET /jobs/summary` returns every status with its count — including the zeroes,
+so a dashboard can lay out fixed tiles — alongside `awaiting_reception`,
+`open_total` (everything not delivered or cancelled) and `overdue`.
+
+Readable by any signed-in member of staff. The counts are not sensitive, and the
+workshop and owner dashboards both want them.
 
 ## Conventions
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -78,6 +78,13 @@ class JobRead(BaseModel):
     description: str | None
     source: JobSource
     cancellation_reason: str | None
+    accepted_at: datetime | None
+    accepted_by_name: str | None = Field(
+        default=None, description="Who took the job in. Null until it is accepted."
+    )
+    estimated_completion: date | None = Field(
+        default=None, description="The day the customer can expect it back."
+    )
     customer: JobCustomerSummary
     vehicle: JobVehicleSummary
     created_by_name: str | None = Field(
@@ -101,6 +108,9 @@ class JobRead(BaseModel):
             description=job.description,
             source=job.source,
             cancellation_reason=job.cancellation_reason,
+            accepted_at=job.accepted_at,
+            accepted_by_name=job.accepted_by.full_name if job.accepted_by else None,
+            estimated_completion=job.estimated_completion,
             customer=JobCustomerSummary.model_validate(job.customer),
             vehicle=JobVehicleSummary(
                 id=job.vehicle.id,
@@ -158,3 +168,38 @@ class JobCancel(BaseModel):
     """Payload for withdrawing a job."""
 
     reason: str | None = Field(default=None, max_length=DESCRIPTION_MAX_LENGTH)
+
+
+class JobAccept(BaseModel):
+    """Payload for reception taking a job in."""
+
+    estimated_completion: date | None = Field(
+        default=None,
+        description=(
+            "Optional: reception often cannot promise a day until the vehicle "
+            "has been looked at. It can be set later."
+        ),
+    )
+
+
+class JobEstimateUpdate(BaseModel):
+    """Payload for setting or clearing the estimated completion date."""
+
+    estimated_completion: date | None
+
+
+class JobStatusCount(BaseModel):
+    """How many jobs sit in one status."""
+
+    status: JobStatus
+    label: str
+    count: int
+
+
+class JobSummary(BaseModel):
+    """The counts a reception dashboard opens with."""
+
+    counts: list[JobStatusCount]
+    awaiting_reception: int = Field(description="Jobs nobody has taken in yet.")
+    open_total: int = Field(description="Everything still live in the workshop.")
+    overdue: int = Field(description="Open jobs whose estimated completion date has passed.")

@@ -23,6 +23,7 @@ _REFRESH_TOKEN = "refresh_token"
 _USER = "user"
 
 LOGIN_ROUTE = "/login"
+HOME_ROUTE = "/"
 
 
 def store_session(login_response: dict[str, Any]) -> None:
@@ -73,6 +74,25 @@ def require_login() -> bool:
     """
     if not is_authenticated():
         ui.navigate.to(LOGIN_ROUTE)
+        return False
+    return True
+
+
+def require_role(*roles: str) -> bool:
+    """Redirect away from a page this role has no business on.
+
+    Presentation only — the API enforces the same rules independently, and it
+    is the authority. This exists so nobody is shown a screen written for
+    somebody else's job: a technician reading "Awaiting you" above reception's
+    queue is a screen lying about whose work it is.
+
+    Returns:
+        ``True`` when the caller may render the page.
+    """
+    if not require_login():
+        return False
+    if str((current_user() or {}).get("role", "")) not in roles:
+        ui.navigate.to(HOME_ROUTE)
         return False
     return True
 

@@ -111,6 +111,31 @@ which made a module-level `app = create_app()` un-importable without a full
 environment — including in tests. The API is therefore served with uvicorn's
 factory mode. Configuration errors now surface at startup, not at import.
 
+### State machines live in the model, as data
+
+`ALLOWED_TRANSITIONS` in `models/job.py` maps each status to what it may become,
+and one service guard reads it. The lifecycle grows a step in each of Milestones
+7 to 9, and a table stays reviewable while the chain of conditionals it replaces
+would not — every milestone that grew it would add another way to get the
+lifecycle wrong.
+
+It is not a database constraint. A `CHECK` cannot see the row's previous value,
+so the schema can enforce the vocabulary but not the path through it. Enforcing
+the path in one place in the service, over a table anyone can read, is the
+honest split.
+
+### Frontend guards are presentation, not security
+
+`require_role` keeps a member of staff off a screen written for someone else's
+job. It is not an access control: the browser is not trusted, and every rule it
+mirrors is enforced independently by the API, which is the authority. What it
+buys is that nobody is shown a page that reads as though it were theirs.
+
+The API is deliberately more permissive in one place — any signed-in user may
+read `GET /jobs/summary`, because counts are not sensitive and Milestones 7 and
+12 want them — so this is a case where the UI restricts what the API does not.
+That is the right way round; the reverse would be a hole.
+
 ## Deferred deliberately
 
 Not built yet, and why: Celery (Milestone 11 — nothing to queue), object storage

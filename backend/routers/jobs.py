@@ -14,7 +14,15 @@ from fastapi import APIRouter, Query, Response, status
 from backend.api.deps import CurrentUser, JobServiceDep, ReceptionOrAbove, SettingsDep
 from backend.models.job import JobSource, JobStatus
 from backend.schemas.common import ErrorResponse, Page, PageMeta
-from backend.schemas.job import JobCancel, JobCreate, JobRead, VisitReasonOption
+from backend.schemas.job import (
+    JobAccept,
+    JobCancel,
+    JobCreate,
+    JobEstimateUpdate,
+    JobRead,
+    JobSummary,
+    VisitReasonOption,
+)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -40,6 +48,21 @@ UNPROCESSABLE: Responses = {422: {"model": ErrorResponse}}
 async def list_visit_reasons(service: JobServiceDep, _: CurrentUser) -> list[VisitReasonOption]:
     """Return the selectable visit reasons."""
     return service.visit_reasons()
+
+
+@router.get(
+    "/summary",
+    response_model=JobSummary,
+    summary="Dashboard counts",
+    description=(
+        "Counts by status, plus what is awaiting reception, what is still open, "
+        "and how many open jobs have passed their estimated completion date."
+    ),
+    responses=UNAUTHORISED,
+)
+async def job_summary(service: JobServiceDep, _: CurrentUser) -> JobSummary:
+    """Return the counts a dashboard opens with."""
+    return await service.summary()
 
 
 @router.get(
@@ -153,4 +176,54 @@ async def cancel_job(
 ) -> JobRead:
     """Cancel a job."""
     job = await service.cancel(job_id, reason=payload.reason)
+    return JobRead.from_model(job, region=settings.default_region)
+
+
+@router.post(
+    "/{job_id}/accept",
+    response_model=JobRead,
+    summary="Accept a job",
+    description=(
+        "Reception, advisors and owners. Takes the job out of the queue and "
+        "records who is answerable for it. Only a job awaiting reception can "
+        "be accepted."
+    ),
+    responses={**UNAUTHORISED, **FORBIDDEN, **NOT_FOUND, **CONFLICT, **UNPROCESSABLE},
+)
+async def accept_job(
+    job_id: uuid.UUID,
+    payload: JobAccept,
+    service: JobServiceDep,
+    settings: SettingsDep,
+    user: ReceptionOrAbove,
+) -> JobRead:
+    """Accept a job request."""
+    job = await service.accept(
+        job_id, accepted_by=user, estimated_completion=payload.estimated_completion
+    )
+    return JobRead.from_model(job, region=settings.default_region)
+
+
+@router.patch(
+    "/{job_id}/estimate",
+    response_model=JobRead,
+    summary="Set when the vehicle will be ready",
+    description=(
+        "Reception, advisors and owners. Separate from acceptance because a day "
+        "often cannot be promised until the vehicle has been looked at. Send "
+        "null to clear it."
+    ),
+    responses={**UNAUTHORISED, **FORBIDDEN, **NOT_FOUND, **CONFLICT, **UNPROCESSABLE},
+)
+async def set_job_estimate(
+    job_id: uuid.UUID,
+    payload: JobEstimateUpdate,
+    service: JobServiceDep,
+    settings: SettingsDep,
+    _: ReceptionOrAbove,
+) -> JobRead:
+    """Set or clear the estimated completion date."""
+    job = await service.set_estimated_completion(
+        job_id, estimated_completion=payload.estimated_completion
+    )
     return JobRead.from_model(job, region=settings.default_region)

@@ -5,7 +5,7 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Six tables, through revision `0006_jobs`.
+Six tables, through revision `0007_job_acceptance`.
 
 ### `users` — staff accounts
 
@@ -139,6 +139,9 @@ that gives a visit a lasting identity.
 | `status` | `job_status` enum | Indexed — every dashboard filters on it |
 | `source` | `job_source` enum | `kiosk` or `reception` |
 | `created_by_user_id` | `uuid` | FK → `users.id`, **SET NULL**; null for kiosk jobs |
+| `accepted_at` | `timestamptz` | When reception took it in; null until then |
+| `accepted_by_user_id` | `uuid` | FK → `users.id`, **SET NULL**; who took it in |
+| `estimated_completion` | `date` | The day promised to the customer; nullable |
 | `cancellation_reason` | `text` | Why it was withdrawn |
 
 **Why a sequence.** Job numbers are spoken between staff, so a job needs a
@@ -158,9 +161,31 @@ unlike the customer and vehicle, which are RESTRICT because they are the
 subject of the work.
 
 **The status vocabulary is complete, the transitions are not.** All six values
-exist in the enum from this migration, but Milestone 5 only moves a job between
-`requested` and `cancelled`. Naming the lifecycle once is data modelling; the
-alternative is an enum-altering migration at every milestone from 6 to 10.
+exist in the enum from migration `0006`, but only `requested` → `accepted` →
+`cancelled` are implemented so far. Naming the lifecycle once is data modelling;
+the alternative is an enum-altering migration at every milestone from 6 to 10.
+What each status may become lives in `ALLOWED_TRANSITIONS` in the model, not in
+the schema — a check constraint cannot see the row's previous value, so the
+database can enforce the vocabulary but not the path through it.
+
+**Two foreign keys to `users`, added in `0007_job_acceptance`.** Because there
+are now two, both relationships name their `foreign_keys` explicitly;
+SQLAlchemy cannot guess which column a relationship means once a second one
+appears.
+
+**Why `accepted_at` rather than reading `updated_at`.** This is not duplication:
+`updated_at` moves every time the row is touched, so after a technician updates
+the job twice it can no longer answer "when did we take this in?". Same for
+`accepted_by_user_id` against `created_by_user_id` — the person who typed the
+booking in is often not the person answerable for it.
+
+**Why `estimated_completion` is a `date`.** The answer to "when will it be
+ready?" is a day. Storing a timestamp would invite the UI to show an hour, and
+that is a promise the workshop cannot keep.
+
+All three columns are nullable with no backfill: every job that existed before
+this migration was `requested`, and a `requested` job has by definition not been
+accepted. Null is the correct answer, not a gap.
 
 ### The target model, for context — the rest is not built yet:
 
@@ -182,7 +207,7 @@ erDiagram
 | `refresh_tokens` | 1 ✅ |
 | `customers` | 2 ✅ |
 | `vehicles` | 3 ✅ |
-| `jobs` | 5 ✅ |
+| `jobs` | 5 ✅ (acceptance 6 ✅) |
 | `job_assignments` | 8 |
 | `job_status_events` | 9 |
 | `notifications` | 11 |

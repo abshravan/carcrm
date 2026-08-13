@@ -516,6 +516,110 @@ Start with `make ui`, open <http://localhost:8080>.
 | Reference lookup is case-insensitive | `test_reference_lookup_is_case_insensitive` |
 | Relations load for every list row | `test_relations_load_for_every_row` |
 
+---
+
+# Milestone 6 — Reception dashboard
+
+## Setup
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 205 | `alembic heads` | One head (`0007_job_acceptance`) | ✅ |
+| 206 | `upgrade` → `downgrade base` → `upgrade` | 7 / 7 / 7 revisions | ✅ |
+| 207 | `alembic revision --autogenerate` | No drift | ✅ |
+| 208 | `\\d jobs` after upgrade | `accepted_at`, `accepted_by_user_id`, `estimated_completion` present and nullable | ✅ |
+
+## The summary
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 209 | `GET /jobs/summary` with two requests waiting | `awaiting_reception: 2`, `open_total: 2`, `overdue: 0` | ✅ |
+| 210 | Every status in `counts` | All six present, including the zeroes | ✅ |
+| 211 | Same call without a token | `401` | ✅ |
+| 212 | Same call as a technician | `200` — the counts are not restricted | ✅ |
+| 213 | Route order | `/jobs/summary` is not parsed as `/jobs/{id}` | ✅ |
+
+## Accepting
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 214 | `POST /jobs/{id}/accept` with a date three days out | `200`, status `accepted`, `accepted_by_name` set | ✅ |
+| 215 | `accepted_at` on the response | Populated, distinct from `created_at` | ✅ |
+| 216 | Accept with no body at all | `200` — the estimate is optional | ✅ |
+| 217 | Accept the same job twice | `409` "J-00001 is already accepted" | ✅ |
+| 218 | Accept a cancelled job | `409` "is cancelled and cannot become accepted" | ✅ |
+| 219 | Accept an id that does not exist | `404` | ✅ |
+| 220 | Accept as a technician | `403` | ✅ |
+| 221 | Summary after both accepted | `awaiting_reception: 0`, `accepted: 2` | ✅ |
+
+## The estimated completion date
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 222 | `PATCH /jobs/{id}/estimate` with yesterday | `422` "cannot be in the past" | ✅ |
+| 223 | Same with today | `200` — today is not the past | ✅ |
+| 224 | Same with `null` | `200`, the promise is cleared | ✅ |
+| 225 | Same on a cancelled job | `409` "is closed — its estimate cannot be changed" | ✅ |
+| 226 | Same as a technician | `403` | ✅ |
+
+## Overdue
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 227 | Age an open job's estimate into yesterday | `overdue: 1` — a stored date is never rejected retroactively | ✅ |
+| 228 | Cancel that job | `overdue: 0` — closed work is not late, it is finished | ✅ |
+
+## Reception UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 229 | Open `/reception` as reception | Five tiles and the waiting queue | ✅ |
+| 230 | Overdue tile with nothing late | Absent — a permanent zero teaches people to ignore it | ✅ |
+| 231 | Queue heading | "Awaiting reception (2)" | ✅ |
+| 232 | A request that came from the kiosk | Carries an "AT THE KIOSK" badge | ✅ |
+| 233 | Press Accept | Dialog naming the job, vehicle, customer and reason | ✅ |
+| 234 | Press "Tomorrow" | Date field filled with tomorrow's date | ✅ |
+| 235 | Confirm | Toast "Accepted J-00004", row leaves the queue, counts move | ✅ |
+| 236 | Accept the last one with no date | Queue empties to "Nothing waiting. You are up to date." | ✅ |
+| 237 | Leave the page open, age a job's estimate in the database | Overdue tile appears within one refresh, unattended | ✅ |
+| 238 | Clear that estimate again | Overdue tile disappears again, unattended | ✅ |
+| 239 | Leave the page open, book a job in at the kiosk | It appears within one refresh, badged, count incremented | ✅ |
+| 240 | Sign in as a technician | No Reception button offered on the landing page | ✅ |
+| 241 | Type `/reception` as a technician | Redirected home; no queue shown | ✅ |
+| 242 | 768 px viewport | Tiles rewrap, buttons stay touch-sized | ✅ |
+| 243 | Browser console | No JavaScript errors | ✅ |
+
+## Milestone 6 edge and failure cases covered by automated tests
+
+| Case | Test |
+|---|---|
+| Every status has an entry in the transition table | `test_every_status_has_an_entry` |
+| Closed statuses are terminal | `test_closed_statuses_are_terminal` |
+| The lifecycle cannot skip a step | `test_the_lifecycle_cannot_skip_a_step` |
+| Cancellation reachable from every live status | `test_every_live_status_can_be_cancelled` |
+| Accepting records who and when | `test_accepting_records_who_and_when` |
+| A second acceptance is refused | `test_accepting_twice_is_rejected`, `test_accepting_twice_returns_409` |
+| A cancelled job cannot be accepted | `test_a_cancelled_job_cannot_be_accepted` |
+| An accepted job can still be cancelled | `test_an_accepted_job_can_still_be_cancelled` |
+| An accepted vehicle still blocks a second job | `test_an_accepted_vehicle_still_blocks_a_second_job` |
+| Accepting an unknown job | `test_accepting_an_unknown_job_raises_not_found` |
+| The estimate is optional at acceptance | `test_the_estimate_is_optional` |
+| A past date is refused | `test_a_past_estimate_is_rejected`, `test_a_past_estimate_returns_422` |
+| Today is not the past | `test_todays_date_is_allowed` |
+| An estimate can be set later, or cleared | `test_the_estimate_can_be_set_later`, `test_the_estimate_can_be_cleared` |
+| A closed job cannot be re-estimated | `test_a_closed_job_cannot_be_re_estimated` |
+| Summary counts every status, including zeroes | `test_counts_every_status` |
+| Overdue counts only open jobs past their date | `test_overdue_counts_only_open_jobs_past_their_date` |
+| A job with no estimate is never overdue | `test_a_job_with_no_estimate_is_never_overdue` |
+| Cancelled jobs leave the open total | `test_cancelled_jobs_leave_the_open_total` |
+| Accepting moves a job between counts | `test_accepting_moves_a_job_between_counts` |
+| `/jobs/summary` is not shadowed by `/jobs/{id}` | `test_summary_is_not_shadowed_by_the_id_route` |
+| The summary requires authentication | `test_the_summary_requires_authentication` |
+| A technician cannot accept or set an estimate | `test_a_technician_cannot_accept`, `test_a_technician_cannot_set_an_estimate` |
+| The page guard sends the wrong role home, not to login | `test_a_wrong_role_is_sent_home_not_to_login` |
+| An anonymous visitor goes to login first | `test_login_is_checked_before_role` |
+| The landing page shares the role list rather than repeating it | `test_home_shares_the_list_rather_than_repeating_it` |
+
 ## Not verified in this environment
 
 `docker compose up` was not executed — no Docker daemon was available in the

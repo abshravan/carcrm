@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 
 from sqlalchemy import ColumnElement, Select, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.models.customer import Customer
-from backend.models.job import JOB_REFERENCE_SEQUENCE, Job, JobStatus
+from backend.models.job import JOB_REFERENCE_SEQUENCE, OPEN_STATUSES, Job, JobStatus
 from backend.models.vehicle import Vehicle
 from backend.repositories.base import BaseRepository
 
@@ -51,6 +52,7 @@ class JobRepository(BaseRepository[Job]):
             selectinload(Job.customer),
             selectinload(Job.vehicle).selectinload(Vehicle.customer),
             selectinload(Job.created_by),
+            selectinload(Job.accepted_by),
         )
 
     async def get_loaded(self, job_id: uuid.UUID) -> Job | None:
@@ -110,6 +112,32 @@ class JobRepository(BaseRepository[Job]):
         records = list((await self._session.scalars(stmt)).all())
         total = (await self._session.scalar(count_stmt)) or 0
         return records, total
+
+    async def count_by_status(self) -> dict[JobStatus, int]:
+        """Return how many jobs sit in each status.
+
+        One grouped query rather than one per status: a dashboard that opens
+        with six round trips is a dashboard that feels slow.
+        """
+        stmt = select(Job.status, func.count()).group_by(Job.status)
+        rows = (await self._session.execute(stmt)).all()
+        counts = dict.fromkeys(JobStatus, 0)
+        for status, count in rows:
+            counts[status] = count
+        return counts
+
+    async def count_overdue(self, *, today: date) -> int:
+        """Return how many open jobs have passed their estimated completion date."""
+        stmt = (
+            select(func.count())
+            .select_from(Job)
+            .where(
+                Job.estimated_completion.is_not(None),
+                Job.estimated_completion < today,
+                Job.status.in_(OPEN_STATUSES),
+            )
+        )
+        return int(await self._session.scalar(stmt) or 0)
 
     @staticmethod
     def _match(term: str) -> ColumnElement[bool]:
