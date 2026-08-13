@@ -8,5 +8,6 @@ autogenerate, which will then propose dropping its table.
 from backend.models.customer import Customer
 from backend.models.refresh_token import RefreshToken
 from backend.models.user import User, UserRole
+from backend.models.vehicle import Vehicle
 
-__all__ = ["Customer", "RefreshToken", "User", "UserRole"]
+__all__ = ["Customer", "RefreshToken", "User", "UserRole", "Vehicle"]

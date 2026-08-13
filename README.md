@@ -4,8 +4,9 @@ A management system for a car body workshop: customers check in at a
 self-service kiosk, reception accepts the job, an advisor assigns a technician,
 and the customer follows progress through to delivery.
 
-**Status: Milestone 2 — customer management.** Staff sign in, then register and
-find customers by phone number, name or email. Vehicles arrive in Milestone 3.
+**Status: Milestone 3 — vehicle management.** Staff sign in, register customers
+by phone number, and register the vehicles those customers bring in. The kiosk
+that ties them together arrives in Milestone 4.
 
 ---
 
@@ -21,6 +22,7 @@ find customers by phone number, name or email. Vehicles arrive in Milestone 3.
 | Frontend | NiceGUI |
 | Auth | JWT (PyJWT) + Argon2id (argon2-cffi) |
 | Phone numbers | libphonenumber (`phonenumbers`) |
+| Plates | Canonical normalisation, region-aware display |
 | Tests | pytest |
 | Containers | Docker Compose |
 
@@ -120,9 +122,17 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 | PATCH | `/api/v1/customers/{id}` | Reception+ | Partial edit |
 | POST | `/api/v1/customers/{id}/archive` | Reception+ | Hide, keep history |
 | POST | `/api/v1/customers/{id}/restore` | Reception+ | Unhide |
+| GET | `/api/v1/vehicles` | Any staff | List and search vehicles |
+| GET | `/api/v1/vehicles/by-registration` | Any staff | Look up by plate, any spacing |
+| GET | `/api/v1/vehicles/{id}` | Any staff | One vehicle |
+| POST | `/api/v1/vehicles` | Reception+ | Register a vehicle |
+| PATCH | `/api/v1/vehicles/{id}` | Reception+ | Edit, or transfer to a new owner |
+| POST | `/api/v1/vehicles/{id}/archive` | Reception+ | Hide, keep history |
+| POST | `/api/v1/vehicles/{id}/restore` | Reception+ | Unhide |
 | GET | `/docs` | — | Swagger UI |
 
-See [`docs/api.md`](docs/api.md) for the token model, role rules and phone handling.
+See [`docs/api.md`](docs/api.md) for the token model, role rules, and how phone
+numbers and plates are normalised.
 
 ---
 
@@ -175,7 +185,7 @@ One more setting is worth checking before first use:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CARCRM_DEFAULT_PHONE_REGION` | `GB` | ISO country code used to read phone numbers typed without an international prefix. **Set this to the workshop's country** — a wrong value silently creates duplicate customers. |
+| `CARCRM_DEFAULT_REGION` | `GB` | ISO country code for the workshop. Decides how phone numbers typed without an international prefix are read, and how plates are spaced for display. **Set this to the workshop's country** — a wrong value silently creates duplicate customers. |
 
 Because settings now include a required secret, the API is served through
 uvicorn's factory mode (`backend.main:create_app --factory`) — there is no

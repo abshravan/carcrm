@@ -8,7 +8,7 @@ before the milestone that needs it.
 | 0 | Project setup | ✅ Complete |
 | 1 | Authentication | ✅ Complete |
 | 2 | Customer management | ✅ Complete |
-| 3 | Vehicle management | ⬜ Not started |
+| 3 | Vehicle management | ✅ Complete |
 | 4 | Customer kiosk | ⬜ Not started |
 | 5 | Job creation | ⬜ Not started |
 | 6 | Reception dashboard | ⬜ Not started |
@@ -167,6 +167,68 @@ customer-visible portal. None has a consumer yet.
   wants `pg_trgm` if the list grows into five figures.
 - No merge tool for duplicates created before this milestone existed.
 - The login rate-limit gap from Milestone 1 is still open.
+
+## Milestone 3 — Vehicle management
+
+**Delivered**
+
+- `vehicles` table, revision `0004_vehicles`, with a `year` check constraint
+- Plate normalisation: strict canonical form, permissive validation
+- Optional VIN, unique where present
+- Search across plate, make, model and owner name; filter by customer
+- Kiosk-shaped lookup: `GET /vehicles/by-registration`
+- Ownership rules, including transfer when a car is sold
+- Archive and restore
+- Reception-facing UI with a search-and-tap owner picker
+- 314 tests, 95% coverage
+
+**Design decisions**
+
+*Strict normalisation, permissive validation.* Unlike phone numbers, plate
+formats are not catalogued worldwide. libphonenumber can prove a number is
+valid; nothing can do that for plates without rejecting legitimate imports,
+trailers and foreign vehicles. So the canonical form is strict — one plate, one
+row — while validation checks shape only.
+
+*`lazy="raise"` on both relationships.* Milestone 2 shipped a lazy-load bug that
+would have 500'd in production. Declaring the relationship to raise turns the
+same mistake into a loud failure during development, and forces every vehicle
+read through the eager-loading path.
+
+*`ON DELETE RESTRICT`.* Customers are archived, not deleted; a delete that would
+orphan vehicles is a bug and should fail rather than discard history.
+
+*Transfer, not re-registration.* Cars are sold. `PATCH customer_id` moves the
+vehicle and keeps its identity and service history.
+
+*Archived customers cannot gain vehicles.* Otherwise the next booking would
+quietly resurrect a retired record.
+
+*One region setting.* `CARCRM_DEFAULT_PHONE_REGION` became
+`CARCRM_DEFAULT_REGION`, now driving both phone parsing and plate spacing. Two
+region settings for one workshop would be a needless way to get them out of
+step.
+
+**Bug found and fixed while building this**
+
+The owner picker was a filtering `ui.select`. Typing a name did not reliably
+narrow what keyboard selection landed on, so a vehicle was saved against the
+customer *above* the one searched for — a silent, serious data error. Found by
+reading a screenshot: the row said "Toyota Yaris — Owner: John Smith" when
+"Priya" had been typed. Replaced with a search-and-tap list, which cannot make
+that mistake and suits a counter touchscreen better. Verified end to end
+afterwards, in the UI and in the database.
+
+**Deliberately excluded**
+
+MOT/service-due dates, mileage history, DVLA lookup, photos, per-vehicle
+documents. None has a consumer until jobs exist.
+
+**Known gaps**
+
+- Plate substring search cannot use the btree index, same as customer names.
+- No merge tool for vehicles duplicated before this milestone.
+- The Milestone 1 login rate-limit gap is still open.
 
 ## Target workflow
 

@@ -22,9 +22,11 @@ from backend.models.user import User, UserRole
 from backend.repositories.customer import CustomerRepository
 from backend.repositories.refresh_token import RefreshTokenRepository
 from backend.repositories.user import UserRepository
+from backend.repositories.vehicle import VehicleRepository
 from backend.services.auth import AuthenticationError, AuthService
 from backend.services.customer import CustomerService
 from backend.services.health import HealthService
+from backend.services.vehicle import VehicleService
 
 logger = logging.getLogger(__name__)
 
@@ -147,3 +149,15 @@ def get_customer_service(session: SessionDep, settings: SettingsDep) -> Customer
 
 
 CustomerServiceDep = Annotated[CustomerService, Depends(get_customer_service)]
+
+
+def get_vehicle_service(session: SessionDep, settings: SettingsDep) -> VehicleService:
+    """Construct the vehicle service with its repositories for this request."""
+    return VehicleService(
+        vehicles=VehicleRepository(session),
+        customers=CustomerRepository(session),
+        settings=settings,
+    )
+
+
+VehicleServiceDep = Annotated[VehicleService, Depends(get_vehicle_service)]

@@ -60,7 +60,7 @@ async def list_customers(
     )
     return Page[CustomerRead](
         items=[
-            CustomerRead.from_model(customer, region=settings.default_phone_region)
+            CustomerRead.from_model(customer, region=settings.default_region)
             for customer in customers
         ],
         meta=PageMeta(total=total, limit=limit, offset=offset),
@@ -88,7 +88,7 @@ async def get_customer_by_phone(
     if customer is None:
         msg = "No customer is registered with that phone number"
         raise NotFoundError(msg, details={"phone": phone})
-    return CustomerRead.from_model(customer, region=settings.default_phone_region)
+    return CustomerRead.from_model(customer, region=settings.default_region)
 
 
 @router.get(
@@ -105,7 +105,7 @@ async def get_customer(
 ) -> CustomerRead:
     """Return a single customer."""
     customer = await service.get(customer_id)
-    return CustomerRead.from_model(customer, region=settings.default_phone_region)
+    return CustomerRead.from_model(customer, region=settings.default_region)
 
 
 @router.post(
@@ -126,7 +126,7 @@ async def create_customer(
     """Register a new customer."""
     customer = await service.create(payload)
     response.headers["Location"] = f"/api/v1/customers/{customer.id}"
-    return CustomerRead.from_model(customer, region=settings.default_phone_region)
+    return CustomerRead.from_model(customer, region=settings.default_region)
 
 
 @router.patch(
@@ -148,7 +148,7 @@ async def update_customer(
 ) -> CustomerRead:
     """Apply a partial update to a customer."""
     customer = await service.update(customer_id, payload)
-    return CustomerRead.from_model(customer, region=settings.default_phone_region)
+    return CustomerRead.from_model(customer, region=settings.default_region)
 
 
 @router.post(
@@ -169,7 +169,7 @@ async def archive_customer(
 ) -> CustomerRead:
     """Archive a customer."""
     customer = await service.set_active(customer_id, active=False)
-    return CustomerRead.from_model(customer, region=settings.default_phone_region)
+    return CustomerRead.from_model(customer, region=settings.default_region)
 
 
 @router.post(
@@ -186,4 +186,4 @@ async def restore_customer(
 ) -> CustomerRead:
     """Restore an archived customer."""
     customer = await service.set_active(customer_id, active=True)
-    return CustomerRead.from_model(customer, region=settings.default_phone_region)
+    return CustomerRead.from_model(customer, region=settings.default_region)

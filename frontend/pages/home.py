@@ -27,6 +27,7 @@ _PLANNED_ROLES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
 
 LOGIN_ROUTE = "/login"
 CUSTOMERS_ROUTE = "/customers"
+VEHICLES_ROUTE = "/vehicles"
 
 
 def register() -> None:
@@ -57,6 +58,9 @@ def _render_account_card() -> None:
         with ui.row().classes("gap-3 mt-6"):
             ui.button(
                 "Customers", icon="people", on_click=lambda: ui.navigate.to(CUSTOMERS_ROUTE)
+            ).classes(TOUCH_BUTTON_CLASSES)
+            ui.button(
+                "Vehicles", icon="directions_car", on_click=lambda: ui.navigate.to(VEHICLES_ROUTE)
             ).classes(TOUCH_BUTTON_CLASSES)
             ui.button("Sign out", icon="logout", on_click=logout).classes(
                 TOUCH_BUTTON_CLASSES

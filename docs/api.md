@@ -117,7 +117,7 @@ response carries both:
 ```
 
 `phone_display` is derived, not stored — it depends on the deployment's
-`CARCRM_DEFAULT_PHONE_REGION`, and a second stored column would be one more
+`CARCRM_DEFAULT_REGION`, and a second stored column would be one more
 thing to keep in step.
 
 Registering a number that already exists returns `409` naming the existing
@@ -140,6 +140,57 @@ receptionist tidying the list must not take a vehicle's service history with
 it. Archiving hides a customer from the default list; the record stays
 reachable by ID, and **its phone number still blocks re-registration** —
 otherwise archiving would be a route to duplicate records.
+
+## Endpoints — vehicles
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/vehicles` | Any staff | List and search (`?search=`, `?customer_id=`) |
+| GET | `/vehicles/by-registration` | Any staff | Look up by plate, any spacing |
+| GET | `/vehicles/{id}` | Any staff | One vehicle |
+| POST | `/vehicles` | Reception+ | Register |
+| PATCH | `/vehicles/{id}` | Reception+ | Edit, or transfer to a new owner |
+| POST | `/vehicles/{id}/archive` | Reception+ | Hide from lists, keep history |
+| POST | `/vehicles/{id}/restore` | Reception+ | Unhide |
+
+### Plates are the identity
+
+Accepted in any spacing, stored canonically. The response carries both forms,
+and every vehicle embeds its owner so a list needs no follow-up request:
+
+```json
+{
+  "registration": "AB12CDE",
+  "registration_display": "AB12 CDE",
+  "customer": { "id": "…", "full_name": "Priya Sharma", "phone": "+447712345678" }
+}
+```
+
+Normalisation is strict; **validation is deliberately permissive** — shape only
+(2–15 alphanumeric characters), not a per-country format. A strict pattern would
+reject a legitimate import, trailer or foreign vehicle, which is worse than the
+duplicate risk it would prevent. Display spacing is applied per
+`CARCRM_DEFAULT_REGION`; an unrecognised shape is shown unchanged rather than
+split at an invented boundary.
+
+A duplicate plate returns `409` naming the current keeper:
+
+```json
+{
+  "code": "conflict",
+  "message": "AB12CDE is already registered to Priya Sharma's Ford Focus",
+  "details": { "registration": "AB12CDE", "vehicle_id": "…" }
+}
+```
+
+### Ownership
+
+Every vehicle belongs to exactly one customer. Registering against an **archived**
+customer returns `409` — archiving is how reception retires a record, and
+booking work against one would quietly resurrect it downstream.
+
+Cars get sold, so `PATCH` accepts `customer_id`: the vehicle transfers and keeps
+its identity and service history rather than being re-registered.
 
 ## Conventions
 

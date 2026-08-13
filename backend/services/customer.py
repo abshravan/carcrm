@@ -24,7 +24,7 @@ class CustomerService:
 
     def __init__(self, *, customers: CustomerRepository, settings: Settings) -> None:
         self._customers = customers
-        self._region = settings.default_phone_region
+        self._region = settings.default_region
 
     async def create(self, payload: CustomerCreate) -> Customer:
         """Register a customer.

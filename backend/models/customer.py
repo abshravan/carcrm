@@ -11,17 +11,22 @@ password column on this one.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from sqlalchemy import Boolean, Index, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+
+if TYPE_CHECKING:
+    from backend.models.vehicle import Vehicle
 
 
 class Customer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A person who brings a vehicle to the workshop.
 
-    Relationships: none yet. Milestone 3 adds ``vehicles.customer_id`` and
-    Milestone 5 ``jobs.customer_id``, both referencing this table.
+    Relationships: one customer owns many vehicles. Milestone 5 adds
+    ``jobs.customer_id``.
     """
 
     __tablename__ = "customers"
@@ -43,6 +48,15 @@ class Customer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # receptionist tidying up the list, and Milestone 5 will hang jobs off
     # this row.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # lazy="raise": an unintended lazy load in async SQLAlchemy surfaces as
+    # MissingGreenlet at runtime, often during response serialisation. Raising
+    # at development time instead forces callers to eager-load explicitly.
+    vehicles: Mapped[list[Vehicle]] = relationship(
+        back_populates="customer",
+        lazy="raise",
+        order_by="Vehicle.registration",
+    )
 
     def __repr__(self) -> str:
         """Return a debug representation."""

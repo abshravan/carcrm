@@ -69,14 +69,15 @@ class Settings(BaseSettings):
     )
 
     # --- Locale ----------------------------------------------------------
-    default_phone_region: str = Field(
+    default_region: str = Field(
         default="GB",
         min_length=2,
         max_length=2,
         description=(
-            "ISO 3166-1 alpha-2 code used to interpret phone numbers typed "
-            "without an international prefix. Set this to the workshop's "
-            "country — a wrong value silently creates duplicate customers."
+            "ISO 3166-1 alpha-2 code for the workshop's country. Decides how "
+            "phone numbers typed without an international prefix are read, and "
+            "how registration plates are spaced for display. A wrong value "
+            "silently creates duplicate customers — check it before first use."
         ),
     )
 
@@ -105,7 +106,7 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return value
 
-    @field_validator("default_phone_region")
+    @field_validator("default_region")
     @classmethod
     def _uppercase_region(cls, value: str) -> str:
         """Accept ``gb`` as well as ``GB``; libphonenumber requires uppercase."""

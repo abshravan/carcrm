@@ -5,7 +5,7 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Three tables, through revision `0003_customers`.
+Four tables, through revision `0004_vehicles`.
 
 ### `users` — staff accounts
 
@@ -67,6 +67,41 @@ search also does substring matching, which the index cannot serve — if the
 customer list grows enough for that to hurt, this wants a trigram index
 (`pg_trgm`), not a bigger btree.
 
+### `vehicles` — the cars themselves
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK |
+| `registration` | `varchar(15)` | **Unique index.** Canonical: uppercase, alphanumeric only |
+| `vin` | `varchar(17)` | Optional, **unique where present** |
+| `customer_id` | `uuid` | FK → `customers.id`, `ON DELETE RESTRICT`, indexed |
+| `make`, `model` | `varchar(60)` | Composite index for search |
+| `colour`, `year`, `notes` | | Optional |
+| `is_active` | `boolean` | Archived, never deleted |
+
+`registration` is unique for the same reason `customers.phone` is: it is how
+the workshop identifies the thing in front of it, and two rows for `AB12 CDE`
+and `ab12cde` would split one car's service history.
+
+`vin` is unique *where present*. PostgreSQL permits many NULLs in a unique
+index, which is exactly the semantics an optional identifier wants — and why a
+blank VIN is stored as NULL rather than an empty string, which would collide.
+
+`ON DELETE RESTRICT`, not CASCADE. Customers are archived rather than deleted,
+so a delete that would orphan vehicles indicates a bug: it should fail loudly
+rather than silently take service history with it. Verified — deleting a
+customer with vehicles raises a foreign key violation.
+
+`ck_vehicles_year_plausible` bounds `year` to 1885–2100 at the database level,
+behind the schema validation. A typo'd year is a silent data-quality problem
+that only surfaces in Milestone 13's reports. Verified — a direct SQL insert of
+`1700` is rejected.
+
+Both relationships are declared `lazy="raise"`. In async SQLAlchemy an
+unintended lazy load surfaces as `MissingGreenlet`, often during response
+serialisation; raising at development time instead forces callers to eager-load
+explicitly, which is what the vehicle repository does on every read.
+
 ### The target model, for context — the rest is not built yet:
 
 ```mermaid
@@ -86,7 +121,7 @@ erDiagram
 | `users` | 1 ✅ |
 | `refresh_tokens` | 1 ✅ |
 | `customers` | 2 ✅ |
-| `vehicles` | 3 |
+| `vehicles` | 3 ✅ |
 | `jobs` | 5 |
 | `job_assignments` | 8 |
 | `job_status_events` | 9 |

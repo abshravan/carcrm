@@ -60,9 +60,9 @@ Start with `make ui`, open <http://localhost:8080>.
 | # | Step | Expected | Observed |
 |---|---|---|---|
 | 22 | `make lint` | `All checks passed!` | ✅ |
-| 23 | `make typecheck` | `Success: no issues found in 66 source files` | ✅ |
+| 23 | `make typecheck` | `Success: no issues found in 76 source files` | ✅ |
 | 24 | `make test` | Unit tests pass, integration skipped | ✅ |
-| 25 | `pytest` with `CARCRM_TEST_DATABASE_URL` set | 214 passed, 94% coverage | ✅ |
+| 25 | `pytest` with `CARCRM_TEST_DATABASE_URL` set | 314 passed, 95% coverage | ✅ |
 
 ## Edge and failure cases covered by automated tests
 
@@ -244,6 +244,91 @@ Start with `make ui`, open <http://localhost:8080>.
 | `updated_at` refresh after UPDATE (500 regression) | `test_save_reloads_server_generated_columns` |
 | Custom validator error is 422 not 500 | `test_custom_validator_error_is_422_not_500` |
 | Error body is JSON-serialisable | `test_validation_details_are_json_serialisable` |
+
+---
+
+# Milestone 3 — Vehicle management
+
+## Setup
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 91 | `alembic heads` | Exactly one head (`0004_vehicles`) | ✅ |
+| 92 | `upgrade` → `downgrade base` → `upgrade` | 4 / 4 / 4 revisions each way | ✅ |
+| 93 | `alembic revision --autogenerate` | Detects no drift | ✅ |
+
+## Plate identity
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 94 | Register `ab12 cde` | Stored `AB12CDE`, shown `AB12 CDE` | ✅ |
+| 95 | Register `AB12-CDE` | `409` naming the keeper and their car | ✅ |
+| 96 | `by-registration?registration=ab12 cde` | Finds the vehicle | ✅ |
+| 97 | Unknown plate | `404` | ✅ |
+| 98 | `!!!` as a plate | `422` naming the offending value | ✅ |
+| 99 | Indian plate `MH12AB1234` under `GB` | Accepted; shown unchanged, not mis-split | ✅ |
+
+## Ownership
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 100 | Register against an archived customer | `409` "restore them first" | ✅ |
+| 101 | `PATCH customer_id` to transfer | Owner changes, plate and history kept | ✅ |
+| 102 | Technician `GET /vehicles/{id}` | `200` | ✅ |
+| 103 | Technician `PATCH /vehicles/{id}` | `403` | ✅ |
+
+## Database-level guards
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 104 | Direct SQL insert with `year = 1700` | Rejected by `ck_vehicles_year_plausible` | ✅ |
+| 105 | Direct SQL insert with `year = 2020` | Accepted | ✅ |
+| 106 | `DELETE FROM customers` with vehicles attached | Foreign key violation, nothing deleted | ✅ |
+| 107 | Duplicate VIN | `409` | ✅ |
+| 108 | Two vehicles with no VIN | Both allowed — NULLs do not collide | ✅ |
+
+## Search and archive
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 109 | `?search=smith` | Matches on the owner's name | ✅ |
+| 110 | `?search=xy34 z` | Matches a spaced plate fragment | ✅ |
+| 111 | `?search=volks` | Matches on make | ✅ |
+| 112 | `?customer_id=…` | Filters to one owner | ✅ |
+| 113 | Archive → default list → `include_archived` | Hidden, then visible | ✅ |
+| 114 | Re-register an archived plate | `409` | ✅ |
+
+## UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 115 | Reception opens Vehicles | Plates styled, owner on each row | ✅ |
+| 116 | Search by owner name | Filters live | ✅ |
+| 117 | Search by spaced plate fragment | Matches | ✅ |
+| 118 | Search something absent | "No vehicle matches …" | ✅ |
+| 119 | Register with the owner picker | Saved against the customer **tapped** | ✅ (after fix) |
+| 120 | Register a duplicate plate | In-dialog error naming the keeper | ✅ |
+| 121 | Save with no owner chosen | "Choose the owner" caught locally | ✅ |
+| 122 | Technician opens Vehicles | List visible, **no New vehicle button** | ✅ |
+| 123 | Browser console | No JavaScript errors in either role | ✅ |
+
+## Milestone 3 edge and failure cases covered by automated tests
+
+| Case | Test |
+|---|---|
+| Eight spacings collapse to one plate | `test_every_spacing_collapses_to_one_plate` |
+| Foreign plate shapes accepted | `test_foreign_plates_are_accepted` |
+| Unrecognised shape displayed unchanged | `test_unrecognised_shape_is_returned_unchanged` |
+| Blank VIN becomes NULL, not empty string | `test_blank_becomes_none` |
+| VIN failing the ISO check digit still accepted | `test_a_vin_failing_the_iso_check_digit_is_still_accepted` |
+| Duplicate plate names the current keeper | `test_conflict_names_the_current_keeper` |
+| Archived customer cannot gain a vehicle | `test_archived_customer_cannot_gain_a_vehicle` |
+| Transfer to another customer | `test_transfer_to_another_customer` |
+| Transfer to an archived customer rejected | `test_transfer_to_an_archived_customer_is_rejected` |
+| Owner eager-loaded on every list row | `test_owners_are_loaded_for_every_row` |
+| Owner loaded on the created vehicle | `test_the_owner_is_loaded_on_the_returned_vehicle` |
+| Two vehicles may both have no VIN | `test_two_vehicles_may_both_have_no_vin` |
+| Archived plate still blocks re-registration | `test_an_archived_plate_still_blocks_re_registration` |
 
 ## Not verified in this environment
 
