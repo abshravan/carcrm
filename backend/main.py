@@ -72,7 +72,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+# Note: no module-level ``app = create_app()``. Settings now include a required
+# secret with no default, so building the app at import time would make this
+# module un-importable without a fully configured environment — including in
+# tests, which supply their own settings. Serve it with uvicorn's factory mode:
+#     uvicorn backend.main:create_app --factory
 
 
 def main() -> None:
@@ -81,7 +85,8 @@ def main() -> None:
 
     settings = get_settings()
     uvicorn.run(
-        "backend.main:app",
+        "backend.main:create_app",
+        factory=True,
         host=settings.host,
         port=settings.port,
         reload=settings.debug,

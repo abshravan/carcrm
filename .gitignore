@@ -20,6 +20,9 @@ venv/
 htmlcov/
 coverage.xml
 
+# NiceGUI runtime state (created on first run)
+.nicegui/
+
 # Local storage (uploads land here from Milestone 14)
 /storage/
 

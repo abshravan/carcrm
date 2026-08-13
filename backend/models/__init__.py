@@ -1,1 +1,11 @@
-"""Domain models. Milestone 0 defines none; tables arrive with authentication."""
+"""Domain models.
+
+Every model must be imported here. Alembic's ``env.py`` imports this package to
+populate ``Base.metadata``; a model that is not imported is invisible to
+autogenerate, which will then propose dropping its table.
+"""
+
+from backend.models.refresh_token import RefreshToken
+from backend.models.user import User, UserRole
+
+__all__ = ["RefreshToken", "User", "UserRole"]

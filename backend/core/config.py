@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, field_validator
+from pydantic import Field, PostgresDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "test", "staging", "production"]
@@ -49,6 +49,25 @@ class Settings(BaseSettings):
     database_pool_size: int = 5
     database_max_overflow: int = 10
 
+    # --- Authentication --------------------------------------------------
+    jwt_secret_key: SecretStr = Field(
+        description=(
+            "Signing key for JWTs. Required — there is deliberately no default, "
+            "so a deployment cannot accidentally ship a known key."
+        ),
+    )
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = Field(
+        default=30,
+        ge=1,
+        description="Short by design: revocation of access tokens is by expiry alone.",
+    )
+    refresh_token_expire_days: int = Field(
+        default=7,
+        ge=1,
+        description="Refresh tokens are revocable server-side, so they may live longer.",
+    )
+
     # --- Observability ---------------------------------------------------
     log_level: str = "INFO"
     log_format: Literal["text", "json"] = "text"
@@ -62,6 +81,15 @@ class Settings(BaseSettings):
         """Fail fast when a sync driver is configured for the async engine."""
         if "+asyncpg" not in str(value):
             msg = "CARCRM_DATABASE_URL must use the 'postgresql+asyncpg://' scheme"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("jwt_secret_key")
+    @classmethod
+    def _reject_weak_secret(cls, value: SecretStr) -> SecretStr:
+        """Reject secrets short enough to brute-force."""
+        if len(value.get_secret_value()) < 32:
+            msg = "CARCRM_JWT_SECRET_KEY must be at least 32 characters"
             raise ValueError(msg)
         return value
 

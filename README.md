@@ -4,9 +4,9 @@ A management system for a car body workshop: customers check in at a
 self-service kiosk, reception accepts the job, an advisor assigns a technician,
 and the customer follows progress through to delivery.
 
-**Status: Milestone 0 — project setup.** The application runs end to end (UI →
-API → PostgreSQL) but has no domain features yet. Authentication arrives in
-Milestone 1.
+**Status: Milestone 1 — authentication.** Staff can sign in through the UI or
+the API, with JWT access/refresh tokens, revocable sessions, and role-based
+route guards. Customer records arrive in Milestone 2.
 
 ---
 
@@ -20,6 +20,7 @@ Milestone 1.
 | Migrations | Alembic |
 | Validation | Pydantic v2 |
 | Frontend | NiceGUI |
+| Auth | JWT (PyJWT) + Argon2id (argon2-cffi) |
 | Tests | pytest |
 | Containers | Docker Compose |
 
@@ -29,7 +30,12 @@ Milestone 1.
 
 ```bash
 cp .env.example .env
+# Generate the two required secrets — neither has a default:
+python -c "import secrets; print('CARCRM_JWT_SECRET_KEY=' + secrets.token_urlsafe(48))" >> .env
+python -c "import secrets; print('CARCRM_UI_STORAGE_SECRET=' + secrets.token_urlsafe(48))" >> .env
+
 make up            # docker compose up --build
+make owner         # create the first owner account
 ```
 
 | Service | URL |
@@ -51,6 +57,21 @@ make migrate                        # alembic upgrade head
 make api                            # terminal 1 → http://localhost:8000
 make ui                             # terminal 2 → http://localhost:8080
 ```
+
+### Creating the first account
+
+Staff accounts are created by an owner. The first owner has nobody to create
+them, so the CLI does it — deliberately not an HTTP endpoint, which would be an
+unauthenticated way to mint an owner:
+
+```bash
+python -m backend.cli create-user --email owner@example.com \
+    --full-name "Workshop Owner" --role owner      # prompts for the password
+python -m backend.cli list-users
+python -m backend.cli purge-expired-tokens
+```
+
+Roles: `owner`, `advisor`, `reception`, `technician`.
 
 ---
 
@@ -79,12 +100,22 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 
 ## Endpoints
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/v1/health/live` | Liveness — process is up, checks nothing else |
-| GET | `/api/v1/health/ready` | Readiness — every dependency reachable (503 if not) |
-| GET | `/docs` | Swagger UI |
-| GET | `/openapi.json` | OpenAPI schema |
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/health/live` | — | Liveness — process is up, checks nothing else |
+| GET | `/api/v1/health/ready` | — | Readiness — dependencies reachable (503 if not) |
+| POST | `/api/v1/auth/login` | — | Exchange credentials for a token pair |
+| POST | `/api/v1/auth/refresh` | — | Rotate a refresh token |
+| POST | `/api/v1/auth/logout` | — | Revoke a refresh token |
+| GET | `/api/v1/auth/me` | Bearer | The current user |
+| POST | `/api/v1/auth/change-password` | Bearer | Change own password |
+| POST | `/api/v1/auth/users` | Owner | Create a staff account |
+| GET | `/api/v1/auth/users` | Owner | List accounts, filterable by role |
+| POST | `/api/v1/auth/users/{id}/deactivate` | Owner | Block sign-in, end sessions |
+| POST | `/api/v1/auth/users/{id}/activate` | Owner | Restore sign-in |
+| GET | `/docs` | — | Swagger UI |
+
+See [`docs/api.md`](docs/api.md) for the token model and role rules.
 
 ---
 
@@ -123,7 +154,19 @@ Alembic autogenerate will not see them and will propose dropping their tables.
 
 Every setting is an environment variable; see `.env.example` for the full list.
 Backend variables use the `CARCRM_` prefix, frontend variables `CARCRM_UI_`.
-No secret has a working default, and `.env` is gitignored.
+`.env` is gitignored.
+
+Two secrets are **required and have no default**, so the process refuses to
+start without them rather than falling back to a value an attacker could guess:
+
+| Variable | Purpose |
+|---|---|
+| `CARCRM_JWT_SECRET_KEY` | Signs JWTs. Minimum 32 characters. |
+| `CARCRM_UI_STORAGE_SECRET` | Signs the UI session cookie. Minimum 32 characters. |
+
+Because settings now include a required secret, the API is served through
+uvicorn's factory mode (`backend.main:create_app --factory`) — there is no
+module-level `app`, so importing the module never demands a full environment.
 
 ---
 

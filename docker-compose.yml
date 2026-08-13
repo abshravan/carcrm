@@ -28,6 +28,8 @@ services:
       CARCRM_ENVIRONMENT: ${CARCRM_ENVIRONMENT:-local}
       CARCRM_LOG_LEVEL: ${CARCRM_LOG_LEVEL:-INFO}
       CARCRM_CORS_ORIGINS: '["http://localhost:8080"]'
+      # No default in the image: compose must supply it, and .env is gitignored.
+      CARCRM_JWT_SECRET_KEY: ${CARCRM_JWT_SECRET_KEY:?set CARCRM_JWT_SECRET_KEY in .env}
     ports:
       - "8000:8000"
     depends_on:
@@ -36,7 +38,7 @@ services:
     # Migrations run on start so a fresh checkout needs one command, not two.
     command: >
       sh -c "alembic upgrade head &&
-             uvicorn backend.main:app --host 0.0.0.0 --port 8000"
+             uvicorn backend.main:create_app --factory --host 0.0.0.0 --port 8000"
 
   ui:
     build:
@@ -47,6 +49,7 @@ services:
       # resolves over the compose network rather than via localhost.
       CARCRM_UI_API_BASE_URL: http://api:8000/api/v1
       CARCRM_UI_PORT: 8080
+      CARCRM_UI_STORAGE_SECRET: ${CARCRM_UI_STORAGE_SECRET:?set CARCRM_UI_STORAGE_SECRET in .env}
     ports:
       - "8080:8080"
     depends_on:

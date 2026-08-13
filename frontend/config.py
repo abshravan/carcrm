@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,6 +28,21 @@ class FrontendSettings(BaseSettings):
     api_base_url: str = "http://localhost:8000/api/v1"
     request_timeout_seconds: float = 5.0
     reload: bool = False
+    storage_secret: SecretStr = Field(
+        description=(
+            "Signs NiceGUI's per-user session cookie, which holds the access "
+            "token. Required — no default, for the same reason as the API's."
+        ),
+    )
+
+    @field_validator("storage_secret")
+    @classmethod
+    def _reject_weak_secret(cls, value: SecretStr) -> SecretStr:
+        """Reject secrets short enough to brute-force."""
+        if len(value.get_secret_value()) < 32:
+            msg = "CARCRM_UI_STORAGE_SECRET must be at least 32 characters"
+            raise ValueError(msg)
+        return value
 
 
 @lru_cache

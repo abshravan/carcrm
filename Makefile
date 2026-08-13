@@ -7,7 +7,7 @@ install:  ## Install the project with dev dependencies
 	python -m pip install -e ".[dev]"
 
 api:  ## Run the API with autoreload
-	uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
+	uvicorn backend.main:create_app --factory --reload --host 0.0.0.0 --port 8000
 
 ui:  ## Run the NiceGUI frontend
 	python -m frontend.main
@@ -30,6 +30,9 @@ typecheck:  ## Run static type checking
 	mypy backend frontend
 
 check: lint typecheck test  ## Run every gate CI runs
+
+owner:  ## Create the first owner account (prompts for a password)
+	python -m backend.cli create-user --email $(email) --full-name "$(name)" --role owner
 
 migrate:  ## Apply all migrations
 	alembic upgrade head

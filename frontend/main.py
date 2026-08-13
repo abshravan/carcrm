@@ -12,7 +12,7 @@ from nicegui import ui
 
 from backend.core.logging import configure_logging
 from frontend.config import get_frontend_settings
-from frontend.pages import home
+from frontend.pages import home, login
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ def main() -> None:
     configure_logging()
 
     home.register()
+    login.register()
 
     logger.info(
         "Starting UI on %s:%s → API %s", settings.host, settings.port, settings.api_base_url
@@ -34,6 +35,9 @@ def main() -> None:
         reload=settings.reload,
         show=False,
         favicon="🔧",
+        # Signs the session cookie backing app.storage.user, where the access
+        # token is held. Without it, NiceGUI refuses to use user storage.
+        storage_secret=settings.storage_secret.get_secret_value(),
     )
 
 

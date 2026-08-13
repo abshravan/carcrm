@@ -97,8 +97,23 @@ Job tracking URLs are handed to customers (Milestone 10). Sequential integers
 in a public URL leak volume and invite enumeration. UUIDs also let the kiosk
 generate IDs client-side if offline support is needed later.
 
+### Authorisation on the route, not in the handler
+
+Role checks are dependencies (`OwnerOnly`, `ReceptionOrAbove`) attached to the
+route signature. A handler that forgot its check is visibly unguarded during
+review; a handler that checks internally looks identical to one that does not.
+
+### The app factory takes settings, and there is no module-level `app`
+
+`create_app(settings)` builds everything from its argument, and services resolve
+settings from `app.state`. Milestone 1 added a required secret with no default,
+which made a module-level `app = create_app()` un-importable without a full
+environment — including in tests. The API is therefore served with uvicorn's
+factory mode. Configuration errors now surface at startup, not at import.
+
 ## Deferred deliberately
 
-Not built in Milestone 0, and why: authentication (Milestone 1 — no protected
-resources exist yet), Celery (Milestone 11 — nothing to queue), object storage
-(Milestone 14 — local disk suffices), caching (no measured hot path).
+Not built yet, and why: Celery (Milestone 11 — nothing to queue), object storage
+(Milestone 14 — local disk suffices), caching (no measured hot path), password
+reset (Milestone 11 — no mail transport), login rate limiting (before Milestone
+15 — see the known gaps in `milestones.md`).

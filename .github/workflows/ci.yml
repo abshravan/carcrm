@@ -32,6 +32,8 @@ jobs:
     env:
       CARCRM_TEST_DATABASE_URL: postgresql+asyncpg://carcrm:carcrm@localhost:5432/carcrm_test
       CARCRM_DATABASE_URL: postgresql+asyncpg://carcrm:carcrm@localhost:5432/carcrm_test
+      CARCRM_JWT_SECRET_KEY: ci-only-signing-key-long-enough-to-pass-validation
+      CARCRM_UI_STORAGE_SECRET: ci-only-storage-secret-long-enough-to-pass-check
 
     steps:
       - uses: actions/checkout@v4

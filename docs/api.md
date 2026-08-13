@@ -3,7 +3,7 @@
 Base URL: `/api/v1`. Interactive documentation is generated from the code at
 `/docs`, with the raw schema at `/openapi.json`.
 
-## Endpoints — Milestone 0
+## Endpoints — health
 
 ### `GET /api/v1/health/live`
 
@@ -33,6 +33,63 @@ failing probe still says which dependency is down.
   ]
 }
 ```
+
+## Endpoints — authentication
+
+All paths are under `/api/v1`.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| POST | `/auth/login` | — | Exchange credentials for a token pair |
+| POST | `/auth/refresh` | — | Rotate a refresh token |
+| POST | `/auth/logout` | — | Revoke a refresh token (idempotent) |
+| GET | `/auth/me` | Bearer | The current user |
+| POST | `/auth/change-password` | Bearer | Change own password |
+| POST | `/auth/users` | Owner | Create a staff account |
+| GET | `/auth/users` | Owner | List accounts (`?role=`, `?limit=`, `?offset=`) |
+| POST | `/auth/users/{id}/deactivate` | Owner | Block sign-in, end sessions |
+| POST | `/auth/users/{id}/activate` | Owner | Restore sign-in |
+
+### Token model
+
+`POST /auth/login` returns:
+
+```json
+{
+  "access_token": "eyJ...",
+  "refresh_token": "eyJ...",
+  "token_type": "bearer",
+  "expires_in": 1799,
+  "user": { "id": "...", "email": "...", "role": "owner", "is_active": true }
+}
+```
+
+Send the access token as `Authorization: Bearer <token>`.
+
+- **Access tokens** last 30 minutes and are never checked against the database
+  beyond loading the user. There is no way to revoke one early — that is the
+  cost of stateless verification, and the reason the lifetime is short.
+- **Refresh tokens** last 7 days and *are* revocable: only their `jti` is
+  stored, so the table holds no usable credential.
+- **Rotation.** Every refresh consumes the presented token and issues a new
+  pair. Presenting a spent token revokes *every* session for that user, on the
+  assumption that a replay means the token was stolen.
+
+### Roles
+
+`technician`, `reception`, `advisor`, `owner`. Authorisation is declared on the
+route via a dependency, so an unguarded route is visible as such in review.
+
+`401` means "you have not identified yourself"; `403` means "you have, and you
+may not do this". A deactivated account gets `403 account_inactive` on login —
+distinct from `401 authentication_failed` for bad credentials, because the user
+needs to know to contact the owner rather than retry their password.
+
+### Deliberate non-features
+
+No account self-registration: staff accounts are created by an owner, or by the
+CLI for the first one. No password-reset email — there is no mail transport
+until Milestone 11, and a half-built reset flow is worse than none.
 
 ## Conventions
 

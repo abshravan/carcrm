@@ -42,6 +42,13 @@ class ConflictError(AppError):
     status_code = 409
 
 
+class PermissionDeniedError(AppError):
+    """The caller is authenticated but not permitted to perform the action."""
+
+    code = "permission_denied"
+    status_code = 403
+
+
 class ValidationError(AppError):
     """Input failed a business rule that Pydantic cannot express."""
 

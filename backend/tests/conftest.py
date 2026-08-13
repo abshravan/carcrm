@@ -8,7 +8,8 @@ that genuinely need PostgreSQL are marked ``integration`` and skip when
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from typing import Protocol
 
 import pytest
 from fastapi import FastAPI
@@ -17,10 +18,27 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from backend.api.deps import get_session
 from backend.core.config import Settings
+from backend.core.security import create_token, hash_password
 from backend.database.base import Base
 from backend.main import create_app
+from backend.models.user import User, UserRole
 
 SQLITE_URL = "sqlite+aiosqlite:///:memory:"
+
+
+class MakeUser(Protocol):
+    """Signature of the ``make_user`` factory fixture."""
+
+    def __call__(
+        self,
+        *,
+        email: str = ...,
+        role: UserRole = ...,
+        full_name: str = ...,
+        is_active: bool = ...,
+    ) -> Awaitable[User]:
+        """Persist and return a user."""
+        ...
 
 
 @pytest.fixture
@@ -29,6 +47,7 @@ def settings() -> Settings:
     return Settings(
         environment="test",
         database_url="postgresql+asyncpg://test:test@localhost:5432/test",
+        jwt_secret_key="test-signing-key-long-enough-to-pass-validation",
         log_level="WARNING",
     )
 
@@ -82,3 +101,58 @@ def postgres_url() -> str:
     if not url:
         pytest.skip("CARCRM_TEST_DATABASE_URL is not set")
     return url
+
+
+# --- Authentication fixtures ---------------------------------------------
+
+# Hashing is deliberately slow. Every test user shares one password so the cost
+# is paid once per session rather than once per user.
+TEST_PASSWORD = "correct-horse-battery-staple"
+
+
+@pytest.fixture(scope="session")
+def test_password_hash() -> str:
+    """Return a cached Argon2 hash of :data:`TEST_PASSWORD`."""
+    return hash_password(TEST_PASSWORD)
+
+
+@pytest.fixture
+def make_user(sqlite_session: AsyncSession, test_password_hash: str) -> MakeUser:
+    """Return a factory that persists a user with a known password."""
+
+    async def factory(
+        *,
+        email: str = "staff@workshop.example",
+        role: UserRole = UserRole.RECEPTION,
+        full_name: str = "Test Staff",
+        is_active: bool = True,
+    ) -> User:
+        user = User(
+            email=email,
+            full_name=full_name,
+            hashed_password=test_password_hash,
+            role=role,
+            is_active=is_active,
+        )
+        sqlite_session.add(user)
+        await sqlite_session.flush()
+        await sqlite_session.refresh(user)
+        return user
+
+    return factory
+
+
+@pytest.fixture
+def auth_headers(settings: Settings) -> Callable[[User], dict[str, str]]:
+    """Return a helper that builds an ``Authorization`` header for a user."""
+
+    def build(user: User) -> dict[str, str]:
+        token, _, _ = create_token(
+            subject=str(user.id),
+            token_type="access",
+            settings=settings,
+            extra_claims={"role": user.role.value},
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    return build

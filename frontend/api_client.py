@@ -18,7 +18,21 @@ logger = logging.getLogger(__name__)
 
 
 class ApiError(Exception):
-    """Raised when the backend is unreachable or returns a failure status."""
+    """Raised when the backend is unreachable or returns a failure status.
+
+    Attributes:
+        status_code: The HTTP status, or ``None`` when the request never
+            completed. Callers branch on this to distinguish "wrong password"
+            (401) from "the API is down".
+        code: The backend's machine-readable error code, when one was returned.
+    """
+
+    def __init__(
+        self, message: str, *, status_code: int | None = None, code: str | None = None
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
 
 
 class ApiClient:
@@ -26,30 +40,65 @@ class ApiClient:
 
     Args:
         settings: Frontend settings supplying the base URL and timeout.
+        access_token: Bearer token attached to every request when present.
     """
 
-    def __init__(self, settings: FrontendSettings) -> None:
+    def __init__(self, settings: FrontendSettings, access_token: str | None = None) -> None:
         self._base_url = settings.api_base_url.rstrip("/")
         self._timeout = settings.request_timeout_seconds
+        self._access_token = access_token
 
     async def get(self, path: str) -> dict[str, Any]:
-        """Issue a GET request and return the decoded JSON body.
+        """Issue a GET request and return the decoded JSON body."""
+        return await self._request("GET", path)
 
-        Raises:
-            ApiError: If the request fails or the response is not 2xx.
+    async def post(self, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Issue a POST request and return the decoded JSON body.
+
+        A ``204 No Content`` response yields an empty dict rather than failing
+        to decode.
         """
+        return await self._request("POST", path, payload)
+
+    async def _request(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Perform a request, translating every failure into :class:`ApiError`."""
         url = f"{self._base_url}/{path.lstrip('/')}"
+        headers = {"Authorization": f"Bearer {self._access_token}"} if self._access_token else {}
+
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.get(url)
+                response = await client.request(method, url, json=payload, headers=headers)
                 response.raise_for_status()
-                data: dict[str, Any] = response.json()
-                return data
         except httpx.HTTPStatusError as exc:
-            logger.warning("API returned %s for %s", exc.response.status_code, url)
-            msg = f"API request failed with status {exc.response.status_code}"
-            raise ApiError(msg) from exc
+            raise self._from_response(exc) from exc
         except httpx.HTTPError as exc:
             logger.warning("API unreachable at %s: %s", url, exc)
             msg = "Could not reach the API"
             raise ApiError(msg) from exc
+
+        if response.status_code == httpx.codes.NO_CONTENT or not response.content:
+            return {}
+        data: dict[str, Any] = response.json()
+        return data
+
+    @staticmethod
+    def _from_response(exc: httpx.HTTPStatusError) -> ApiError:
+        """Build an :class:`ApiError` from the backend's error envelope.
+
+        The API returns a consistent ``{code, message, details}`` body, so the
+        user-facing message comes from the server rather than being invented
+        here — one place decides what a failure says.
+        """
+        status_code = exc.response.status_code
+        try:
+            body = exc.response.json()
+            message = body.get("message") or "The request failed"
+            code = body.get("code")
+        except ValueError:
+            message = "The request failed"
+            code = None
+
+        logger.info("API returned %s for %s", status_code, exc.request.url)
+        return ApiError(message, status_code=status_code, code=code)

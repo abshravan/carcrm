@@ -21,7 +21,13 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 async def database(postgres_url: str) -> AsyncIterator[Database]:
     """Yield a :class:`Database` pointed at the integration database."""
-    db = Database(Settings(database_url=postgres_url, environment="test"))
+    db = Database(
+        Settings(
+            database_url=postgres_url,
+            environment="test",
+            jwt_secret_key="integration-test-signing-key-long-enough",
+        )
+    )
     async with db.engine.begin() as connection:
         await connection.execute(text("DROP TABLE IF EXISTS session_probe"))
         await connection.execute(text("CREATE TABLE session_probe (value TEXT NOT NULL)"))
@@ -58,7 +64,13 @@ async def test_session_rolls_back_when_the_request_raises(database: Database) ->
 
 
 async def test_dispose_closes_the_pool(postgres_url: str) -> None:
-    db = Database(Settings(database_url=postgres_url, environment="test"))
+    db = Database(
+        Settings(
+            database_url=postgres_url,
+            environment="test",
+            jwt_secret_key="integration-test-signing-key-long-enough",
+        )
+    )
     async with db.engine.connect() as connection:
         assert (await connection.execute(text("SELECT 1"))).scalar_one() == 1
 

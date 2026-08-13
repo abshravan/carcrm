@@ -1,0 +1,140 @@
+"""Administrative commands.
+
+Bootstrapping problem: creating a staff account requires an owner to be signed
+in, and the first owner has no one to create them. This CLI is that entry
+point, available to whoever can reach the server — deliberately not an HTTP
+endpoint, which would be an unauthenticated way to mint an owner.
+
+Usage::
+
+    python -m backend.cli create-user --email owner@shop.com --role owner
+    python -m backend.cli list-users
+    python -m backend.cli purge-expired-tokens
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import logging
+import sys
+from datetime import UTC, datetime
+
+from pydantic import ValidationError as PydanticValidationError
+
+from backend.core.config import get_settings
+from backend.core.exceptions import AppError
+from backend.core.logging import configure_logging
+from backend.database.session import Database
+from backend.models.user import UserRole
+from backend.repositories.refresh_token import RefreshTokenRepository
+from backend.repositories.user import UserRepository
+from backend.schemas.user import UserCreate
+from backend.services.auth import AuthService
+
+logger = logging.getLogger(__name__)
+
+
+async def _create_user(email: str, full_name: str, role: str, password: str | None) -> int:
+    """Create a staff account. Returns a process exit code."""
+    if password is None:
+        password = getpass.getpass("Password: ")
+        if password != getpass.getpass("Confirm password: "):
+            print("Passwords do not match.", file=sys.stderr)  # noqa: T201 - CLI output
+            return 1
+
+    settings = get_settings()
+    database = Database(settings)
+    try:
+        async for session in database.session():
+            service = AuthService(
+                users=UserRepository(session),
+                refresh_tokens=RefreshTokenRepository(session),
+                settings=settings,
+            )
+            try:
+                payload = UserCreate(
+                    email=email, full_name=full_name, role=UserRole(role), password=password
+                )
+            except PydanticValidationError as exc:
+                print(f"Invalid input: {exc}", file=sys.stderr)  # noqa: T201
+                return 1
+
+            try:
+                user = await service.create_user(payload)
+            except AppError as exc:
+                print(f"Could not create user: {exc.message}", file=sys.stderr)  # noqa: T201
+                return 1
+
+            print(f"Created {user.email} ({user.role.value}) with id {user.id}")  # noqa: T201
+    finally:
+        await database.dispose()
+    return 0
+
+
+async def _list_users() -> int:
+    """Print every staff account. Returns a process exit code."""
+    settings = get_settings()
+    database = Database(settings)
+    try:
+        async for session in database.session():
+            users, total = await UserRepository(session).list(limit=100)
+            print(f"{total} user(s)")  # noqa: T201
+            for user in users:
+                state = "active" if user.is_active else "INACTIVE"
+                print(f"  {user.email:<40} {user.role.value:<12} {state}")  # noqa: T201
+    finally:
+        await database.dispose()
+    return 0
+
+
+async def _purge_expired_tokens() -> int:
+    """Delete refresh tokens that have expired. Returns a process exit code."""
+    settings = get_settings()
+    database = Database(settings)
+    try:
+        async for session in database.session():
+            deleted = await RefreshTokenRepository(session).delete_expired(now=datetime.now(UTC))
+            print(f"Deleted {deleted} expired refresh token(s)")  # noqa: T201
+    finally:
+        await database.dispose()
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Return the argument parser for the CLI."""
+    parser = argparse.ArgumentParser(prog="python -m backend.cli", description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    create = subparsers.add_parser("create-user", help="Create a staff account")
+    create.add_argument("--email", required=True)
+    create.add_argument("--full-name", required=True)
+    create.add_argument("--role", required=True, choices=[role.value for role in UserRole])
+    create.add_argument(
+        "--password",
+        help="Prompted for interactively when omitted, which keeps it out of shell history.",
+    )
+
+    subparsers.add_parser("list-users", help="List staff accounts")
+    subparsers.add_parser("purge-expired-tokens", help="Delete expired refresh tokens")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point. Returns a process exit code."""
+    args = build_parser().parse_args(argv)
+    configure_logging(level=get_settings().log_level)
+
+    if args.command == "create-user":
+        return asyncio.run(_create_user(args.email, args.full_name, args.role, args.password))
+    if args.command == "list-users":
+        return asyncio.run(_list_users())
+    if args.command == "purge-expired-tokens":
+        return asyncio.run(_purge_expired_tokens())
+
+    return 1  # pragma: no cover - argparse rejects unknown commands first
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -5,10 +5,42 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Milestone 0 defines **no tables**. Revision `0001_baseline` enables the
-`pgcrypto` extension and anchors the migration chain.
+Two tables, from revision `0002_auth`.
 
-The target model, for context — none of this is built yet:
+### `users` — staff accounts
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK |
+| `email` | `varchar(320)` | Unique index; matched case-insensitively |
+| `full_name` | `varchar(120)` | |
+| `hashed_password` | `varchar(255)` | Argon2id; never returned by the API |
+| `role` | `user_role` enum | Indexed — the workshop dashboard filters by it |
+| `is_active` | `boolean` | Deactivation blocks sign-in and ends sessions |
+| `last_login_at` | `timestamptz` | Nullable until first sign-in |
+
+Only staff live here. Customers are walk-up kiosk users with no credentials;
+they get their own table in Milestone 2. Putting them here would mean a
+nullable password column and a role that can never log in.
+
+### `refresh_tokens` — revocable sessions
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK |
+| `jti` | `varchar(36)` | Unique index; the token's ID, **not** the token |
+| `user_id` | `uuid` | FK → `users.id`, `ON DELETE CASCADE` |
+| `expires_at` | `timestamptz` | |
+| `revoked_at` | `timestamptz` | Null while live |
+
+Composite index on `(user_id, revoked_at)` for "revoke everything for this
+user", which runs on deactivation, password change, and replay detection.
+
+Storing only the `jti` means a leaked table yields no usable credential. Access
+tokens are not stored at all — checking every request against the database
+would remove the point of using JWTs.
+
+### The target model, for context — the rest is not built yet:
 
 ```mermaid
 erDiagram
@@ -24,7 +56,8 @@ erDiagram
 
 | Table | Milestone |
 |---|---|
-| `users` | 1 |
+| `users` | 1 ✅ |
+| `refresh_tokens` | 1 ✅ |
 | `customers` | 2 |
 | `vehicles` | 3 |
 | `jobs` | 5 |
@@ -38,11 +71,22 @@ erDiagram
 Settled in Milestone 0 because changing them later means rewriting every
 migration.
 
-**Primary keys** — UUID (`uuid4`), via `UUIDPrimaryKeyMixin`.
+**Primary keys** — UUID (`uuid4`), via `UUIDPrimaryKeyMixin`. The column type is
+`sqlalchemy.Uuid`, not the PostgreSQL-specific one: native `uuid` in production,
+`CHAR(32)` under SQLite, which is what lets unit tests run without a database
+server.
 
 **Timestamps** — every table gets `created_at` / `updated_at` from
 `TimestampMixin`, defaulted by PostgreSQL's `now()` rather than by Python, so
-rows inserted by a migration or by hand are stamped consistently.
+rows inserted by a migration or by hand are stamped consistently. All timestamp
+columns are `timestamptz`; a naive column silently discards the offset, and
+Milestone 13's "jobs completed today" would then compare times of unknown
+origin.
+
+**Enums** — native PostgreSQL enum types. A migration that drops the last table
+using one must drop the type too: PostgreSQL does not remove it automatically,
+and the next `upgrade` fails with "type already exists". `0002_auth` does this
+explicitly, and the round trip is exercised in CI.
 
 **Constraint naming** — `Base.metadata` carries a naming convention:
 

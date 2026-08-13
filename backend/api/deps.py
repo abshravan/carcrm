@@ -7,15 +7,24 @@ is only possible because nothing is imported directly by the routers.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Callable
 from typing import Annotated
 
 from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.config import Settings
+from backend.core.exceptions import PermissionDeniedError
 from backend.database.session import Database
+from backend.models.user import User, UserRole
+from backend.repositories.refresh_token import RefreshTokenRepository
+from backend.repositories.user import UserRepository
+from backend.services.auth import AuthenticationError, AuthService
 from backend.services.health import HealthService
+
+logger = logging.getLogger(__name__)
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -53,3 +62,78 @@ def get_health_service(settings: SettingsDep) -> HealthService:
 
 
 HealthServiceDep = Annotated[HealthService, Depends(get_health_service)]
+
+
+# --- Authentication ------------------------------------------------------
+
+# auto_error=False so a missing header produces our own error envelope rather
+# than Starlette's, keeping every 401 the same shape.
+_bearer_scheme = HTTPBearer(auto_error=False, description="Access token from /auth/login")
+
+
+def get_auth_service(session: SessionDep, settings: SettingsDep) -> AuthService:
+    """Construct the auth service with its repositories for this request."""
+    return AuthService(
+        users=UserRepository(session),
+        refresh_tokens=RefreshTokenRepository(session),
+        settings=settings,
+    )
+
+
+AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+
+
+async def get_current_user(
+    auth: AuthServiceDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+) -> User:
+    """Resolve the authenticated user from the ``Authorization`` header.
+
+    Raises:
+        AuthenticationError: If the header is missing, malformed, or the token
+            is invalid.
+    """
+    if credentials is None or not credentials.credentials:
+        msg = "Not authenticated"
+        raise AuthenticationError(msg)
+    return await auth.user_from_access_token(credentials.credentials)
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def require_roles(*allowed: UserRole) -> Callable[[User], User]:
+    """Build a dependency that admits only the listed roles.
+
+    Used as ``Depends(require_roles(UserRole.OWNER))``. Authorisation is
+    declared on the route rather than checked inside handlers, so a route
+    without a guard is visibly unguarded during review.
+    """
+    allowed_set = frozenset(allowed)
+
+    def guard(user: CurrentUser) -> User:
+        """Return the user when their role is permitted, else raise."""
+        if user.role not in allowed_set:
+            logger.info(
+                "Denied by role guard",
+                extra={
+                    "user_id": str(user.id),
+                    "role": user.role.value,
+                    "required": sorted(role.value for role in allowed_set),
+                },
+            )
+            msg = "Your role does not permit this action"
+            raise PermissionDeniedError(
+                msg, details={"required_roles": sorted(role.value for role in allowed_set)}
+            )
+        return user
+
+    return guard
+
+
+# Named guards, so a route's authorisation reads as part of its signature and
+# the same role set is never spelled out twice.
+OwnerOnly = Annotated[User, Depends(require_roles(UserRole.OWNER))]
+ReceptionOrAbove = Annotated[
+    User, Depends(require_roles(UserRole.RECEPTION, UserRole.ADVISOR, UserRole.OWNER))
+]
