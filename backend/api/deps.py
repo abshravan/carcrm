@@ -19,9 +19,11 @@ from backend.core.config import Settings
 from backend.core.exceptions import PermissionDeniedError
 from backend.database.session import Database
 from backend.models.user import User, UserRole
+from backend.repositories.customer import CustomerRepository
 from backend.repositories.refresh_token import RefreshTokenRepository
 from backend.repositories.user import UserRepository
 from backend.services.auth import AuthenticationError, AuthService
+from backend.services.customer import CustomerService
 from backend.services.health import HealthService
 
 logger = logging.getLogger(__name__)
@@ -137,3 +139,11 @@ OwnerOnly = Annotated[User, Depends(require_roles(UserRole.OWNER))]
 ReceptionOrAbove = Annotated[
     User, Depends(require_roles(UserRole.RECEPTION, UserRole.ADVISOR, UserRole.OWNER))
 ]
+
+
+def get_customer_service(session: SessionDep, settings: SettingsDep) -> CustomerService:
+    """Construct the customer service with its repository for this request."""
+    return CustomerService(customers=CustomerRepository(session), settings=settings)
+
+
+CustomerServiceDep = Annotated[CustomerService, Depends(get_customer_service)]

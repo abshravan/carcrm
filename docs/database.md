@@ -5,7 +5,7 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Two tables, from revision `0002_auth`.
+Three tables, through revision `0003_customers`.
 
 ### `users` — staff accounts
 
@@ -40,6 +40,33 @@ Storing only the `jti` means a leaked table yields no usable credential. Access
 tokens are not stored at all — checking every request against the database
 would remove the point of using JWTs.
 
+### `customers` — people who bring vehicles in
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK |
+| `phone` | `varchar(20)` | **Unique index.** Canonical E.164, e.g. `+447712345678` |
+| `full_name` | `varchar(120)` | Plain btree index for name search |
+| `email` | `varchar(320)` | Optional, **not** unique — a household shares one |
+| `notes` | `text` | Free text for reception |
+| `is_active` | `boolean` | Archived, never deleted |
+
+`phone` carries the identity, not `email`: the kiosk asks for a phone number,
+many customers give no email, and a household shares one address. The number is
+normalised to E.164 by libphonenumber before it is stored, so `07712 345678`
+and `+44 7712 345678` are the same row. Get this wrong and the workshop
+accumulates duplicate customers silently — which is why the normaliser is
+delegated to a library rather than hand-rolled.
+
+No credentials here. Customers do not sign in; should Milestone 4 verify them
+by SMS, that is an additive table of verification attempts, not a password
+column on this one.
+
+The name index is a plain btree, which serves prefix matches. The current
+search also does substring matching, which the index cannot serve — if the
+customer list grows enough for that to hurt, this wants a trigram index
+(`pg_trgm`), not a bigger btree.
+
 ### The target model, for context — the rest is not built yet:
 
 ```mermaid
@@ -58,7 +85,7 @@ erDiagram
 |---|---|
 | `users` | 1 ✅ |
 | `refresh_tokens` | 1 ✅ |
-| `customers` | 2 |
+| `customers` | 2 ✅ |
 | `vehicles` | 3 |
 | `jobs` | 5 |
 | `job_assignments` | 8 |

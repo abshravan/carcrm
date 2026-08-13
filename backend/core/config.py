@@ -68,6 +68,18 @@ class Settings(BaseSettings):
         description="Refresh tokens are revocable server-side, so they may live longer.",
     )
 
+    # --- Locale ----------------------------------------------------------
+    default_phone_region: str = Field(
+        default="GB",
+        min_length=2,
+        max_length=2,
+        description=(
+            "ISO 3166-1 alpha-2 code used to interpret phone numbers typed "
+            "without an international prefix. Set this to the workshop's "
+            "country — a wrong value silently creates duplicate customers."
+        ),
+    )
+
     # --- Observability ---------------------------------------------------
     log_level: str = "INFO"
     log_format: Literal["text", "json"] = "text"
@@ -92,6 +104,12 @@ class Settings(BaseSettings):
             msg = "CARCRM_JWT_SECRET_KEY must be at least 32 characters"
             raise ValueError(msg)
         return value
+
+    @field_validator("default_phone_region")
+    @classmethod
+    def _uppercase_region(cls, value: str) -> str:
+        """Accept ``gb`` as well as ``GB``; libphonenumber requires uppercase."""
+        return value.upper()
 
     @field_validator("log_level")
     @classmethod

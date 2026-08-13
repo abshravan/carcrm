@@ -60,6 +60,10 @@ class ApiClient:
         """
         return await self._request("POST", path, payload)
 
+    async def patch(self, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Issue a PATCH request and return the decoded JSON body."""
+        return await self._request("PATCH", path, payload)
+
     async def _request(
         self, method: str, path: str, payload: dict[str, Any] | None = None
     ) -> dict[str, Any]:

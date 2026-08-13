@@ -7,7 +7,7 @@ before the milestone that needs it.
 |---|---|---|
 | 0 | Project setup | ✅ Complete |
 | 1 | Authentication | ✅ Complete |
-| 2 | Customer management | ⬜ Not started |
+| 2 | Customer management | ✅ Complete |
 | 3 | Vehicle management | ⬜ Not started |
 | 4 | Customer kiosk | ⬜ Not started |
 | 5 | Job creation | ⬜ Not started |
@@ -102,6 +102,71 @@ identity. None has a consumer yet — the rate-limit gap is noted below.
   closing before Milestone 15 (deployment).
 - Access tokens cannot be revoked before they expire; the 30-minute lifetime is
   the mitigation.
+
+## Milestone 2 — Customer management
+
+**Delivered**
+
+- `customers` table, revision `0003_customers`
+- Phone normalisation via libphonenumber, stored canonical E.164
+- Search across name, email and phone fragments, paginated and ordered by name
+- Kiosk-shaped lookup: `GET /customers/by-phone`
+- Partial edit (PATCH) distinguishing "omitted" from "explicitly cleared"
+- Archive and restore, with history preserved
+- Reception-facing UI: search-first screen, create/edit dialog, archive controls
+- 214 tests, 94% coverage
+
+**Design decisions**
+
+*Phone is the identity, not email.* The kiosk asks for a phone number, many
+customers give no email, and a household shares one address.
+
+*libphonenumber, not a regex.* `07712 345678` and `+44 7712 345678` are the
+same person. Hand-rolled normalisation is the classic source of duplicate
+customer records, and the failure is silent — you find out months later when
+the same person has three service histories.
+
+*A duplicate returns the existing customer's ID.* Reception's next action is to
+open that record, not to retype the number, so the 409 carries what they need.
+
+*Archive, never delete.* Milestone 5 hangs jobs off this row. An archived
+number still blocks re-registration, otherwise archiving would be a route to
+the duplicates this milestone exists to prevent.
+
+*Read access is wider than write.* Technicians see customers (they need the
+name on a job sheet) but cannot edit them.
+
+*`phone_display` is derived, not stored.* It depends on the deployment region;
+a stored column would be a second source of truth to keep in step.
+
+**Bugs found and fixed while building this**
+
+Two were latent from earlier milestones and would have hit production:
+
+1. **PATCH would have returned 500.** `updated_at` is expired by the UPDATE
+   that sets it, so reading it during response serialisation emitted a lazy
+   SELECT outside a coroutine — `MissingGreenlet`. Fixed by refreshing inside
+   `BaseRepository.save`; regression test added.
+2. **A custom validator's error crashed the error handler.** Pydantic puts the
+   `ValueError` *object* in `ctx`, which `json.dumps` cannot serialise, turning
+   every 422 into a 500 for any schema with a custom validator — including
+   Milestone 1's `UserCreate`. Fixed by coercing `ctx` values to strings.
+3. **Display format was inconsistent.** Guernsey, Jersey and the Isle of Man
+   share +44, so comparing *region* codes rendered ordinary local numbers as
+   `+44 7911 123451` beside their neighbours' `07911 123451`. Now compares
+   country calling codes. Caught by looking at a screenshot, not by a test.
+
+**Deliberately excluded**
+
+Customer authentication, merge-duplicates, address fields, marketing consent,
+customer-visible portal. None has a consumer yet.
+
+**Known gaps**
+
+- Substring name search cannot use the btree index. Fine at workshop scale;
+  wants `pg_trgm` if the list grows into five figures.
+- No merge tool for duplicates created before this milestone existed.
+- The login rate-limit gap from Milestone 1 is still open.
 
 ## Target workflow
 

@@ -26,6 +26,7 @@ _PLANNED_ROLES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
 )
 
 LOGIN_ROUTE = "/login"
+CUSTOMERS_ROUTE = "/customers"
 
 
 def register() -> None:
@@ -53,9 +54,13 @@ def _render_account_card() -> None:
         ui.badge(str(user.get("role", "")).upper()).props("color=primary").classes(
             "text-sm mt-2 px-3 py-1"
         )
-        ui.button("Sign out", icon="logout", on_click=logout).classes(
-            f"{TOUCH_BUTTON_CLASSES} mt-6"
-        ).props("outline color=negative")
+        with ui.row().classes("gap-3 mt-6"):
+            ui.button(
+                "Customers", icon="people", on_click=lambda: ui.navigate.to(CUSTOMERS_ROUTE)
+            ).classes(TOUCH_BUTTON_CLASSES)
+            ui.button("Sign out", icon="logout", on_click=logout).classes(
+                TOUCH_BUTTON_CLASSES
+            ).props("outline color=negative")
 
 
 def _render_signed_out_card() -> None:

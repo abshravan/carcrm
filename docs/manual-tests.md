@@ -60,9 +60,9 @@ Start with `make ui`, open <http://localhost:8080>.
 | # | Step | Expected | Observed |
 |---|---|---|---|
 | 22 | `make lint` | `All checks passed!` | ✅ |
-| 23 | `make typecheck` | `Success: no issues found in 56 source files` | ✅ |
+| 23 | `make typecheck` | `Success: no issues found in 66 source files` | ✅ |
 | 24 | `make test` | Unit tests pass, integration skipped | ✅ |
-| 25 | `pytest` with `CARCRM_TEST_DATABASE_URL` set | 128 passed, 90% coverage | ✅ |
+| 25 | `pytest` with `CARCRM_TEST_DATABASE_URL` set | 214 passed, 94% coverage | ✅ |
 
 ## Edge and failure cases covered by automated tests
 
@@ -163,6 +163,87 @@ Start with `make ui`, open <http://localhost:8080>.
 | Secret not exposed by `repr()` | `test_secret_is_not_exposed_by_repr` |
 | Logout is idempotent | `test_logout_is_idempotent` |
 | Expired refresh tokens are purged | `test_expired_tokens_are_purged` |
+
+---
+
+# Milestone 2 — Customer management
+
+## Setup
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 59 | `alembic upgrade head` | Applies `0003_customers` | ✅ |
+| 60 | `alembic heads` | Exactly one head | ✅ |
+| 61 | `upgrade` → `downgrade base` → `upgrade` | 3 / 3 / 3 revisions each way | ✅ |
+| 62 | `alembic revision --autogenerate` | Detects no drift | ✅ |
+
+## Phone identity — the point of this milestone
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 63 | Register with `07712 345678` | Stored `+447712345678`, shown `07712 345678` | ✅ |
+| 64 | Register the same number as `+44 7712 345678` | `409`, naming the existing customer and its id | ✅ |
+| 65 | `GET /customers/by-phone?phone=+447712345678` | Finds the record registered in local format | ✅ |
+| 66 | Look up an unregistered number | `404` | ✅ |
+| 67 | Look up `nonsense` | `422` naming the offending value | ✅ |
+| 68 | `/by-phone` is not parsed as an id | Not a UUID validation error | ✅ |
+
+## Access control
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 69 | Technician `GET /customers/{id}` | `200` — read is deliberately wider | ✅ |
+| 70 | Technician `PATCH /customers/{id}` | `403` listing the required roles | ✅ |
+| 71 | Unauthenticated `POST /customers` | `401` | ✅ |
+
+## Search, edit, archive
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 72 | `?search=sharma` | Matches on surname | ✅ |
+| 73 | `?search=345678` | Matches a phone fragment | ✅ |
+| 74 | `?limit=2&offset=0` | Correct page and `meta` | ✅ |
+| 75 | `PATCH` one field | Other fields untouched; **no 500** | ✅ |
+| 76 | `POST` with a blank name | `422` in the standard envelope, **not 500** | ✅ |
+| 77 | Archive | `is_active: false`, drops out of the default list | ✅ |
+| 78 | `?include_archived=true` | Archived record reappears | ✅ |
+| 79 | Re-register an archived number | `409` — archiving is not a duplicate route | ✅ |
+| 80 | Restore | `is_active: true` | ✅ |
+
+## UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 81 | Reception opens Customers | List with counts and display-format numbers | ✅ |
+| 82 | Type `sharma` in search | List filters live | ✅ |
+| 83 | Search a phone fragment | Matches | ✅ |
+| 84 | Search something absent | "No customer matches …" | ✅ |
+| 85 | Register via the dialog | Appears in the list | ✅ |
+| 86 | Register a duplicate number | In-dialog error naming the existing customer | ✅ |
+| 87 | Enter an invalid number | In-dialog "valid phone number" message | ✅ |
+| 88 | Technician opens Customers | Sees the list, **no New customer button** | ✅ |
+| 89 | Browser console | No JavaScript errors in either role | ✅ |
+| 90 | Display formats in the list | All local numbers render nationally | ✅ (after fix) |
+
+## Milestone 2 edge and failure cases covered by automated tests
+
+| Case | Test |
+|---|---|
+| Nine input formats collapse to one number | `test_every_common_format_collapses_to_one_value` |
+| Region changes how local digits are read | `test_region_decides_how_a_local_number_is_read` |
+| Shared +44 territories still read nationally | `test_a_shared_country_code_still_reads_as_national` |
+| Unparseable numbers rejected | `test_unparseable_input_is_rejected` |
+| Malformed stored number does not break display | `test_malformed_stored_value_is_returned_unchanged` |
+| Duplicate in a different format | `test_the_same_person_in_a_different_format_is_a_conflict` |
+| Conflict names the existing record | `test_conflict_names_the_existing_customer` |
+| Household shares an email | `test_two_customers_may_share_an_email` |
+| Unknown number is not an error | `test_unknown_number_returns_none_rather_than_raising` |
+| Edit keeping the same number | `test_keeping_the_same_number_is_not_a_conflict` |
+| Explicit null clears a field | `test_explicit_null_clears_a_field` |
+| Archived number still blocks re-registration | `test_an_archived_number_still_blocks_re_registration` |
+| `updated_at` refresh after UPDATE (500 regression) | `test_save_reloads_server_generated_columns` |
+| Custom validator error is 422 not 500 | `test_custom_validator_error_is_422_not_500` |
+| Error body is JSON-serialisable | `test_validation_details_are_json_serialisable` |
 
 ## Not verified in this environment
 

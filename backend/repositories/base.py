@@ -61,3 +61,17 @@ class BaseRepository(Generic[ModelT]):
         """Stage ``entity`` for deletion."""
         await self._session.delete(entity)
         await self._session.flush()
+
+    async def save(self, entity: ModelT) -> ModelT:
+        """Persist changes to an already-loaded entity and reload it.
+
+        The refresh is not optional. Columns the database computes — notably
+        ``updated_at`` via ``onupdate`` — are expired by the UPDATE, so the
+        next attribute access would emit a lazy SELECT. In async SQLAlchemy
+        that raises ``MissingGreenlet`` if it happens outside a coroutine,
+        which is exactly where response serialisation runs. Loading them here,
+        while still awaited, is what keeps that from becoming a 500.
+        """
+        await self._session.flush()
+        await self._session.refresh(entity)
+        return entity

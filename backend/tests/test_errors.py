@@ -4,13 +4,27 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from backend.core.exceptions import ConflictError, NotFoundError
 
 
 class _Payload(BaseModel):
     quantity: int
+
+
+class _CustomValidated(BaseModel):
+    """Carries a validator that raises ValueError, as the real schemas do."""
+
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _reject_blank(cls, value: str) -> str:
+        if not value.strip():
+            msg = "name cannot be blank"
+            raise ValueError(msg)
+        return value
 
 
 def _attach_failing_routes(app: FastAPI) -> None:
@@ -30,6 +44,10 @@ def _attach_failing_routes(app: FastAPI) -> None:
 
     @app.post("/boom/validate")
     async def validate(payload: _Payload) -> _Payload:
+        return payload
+
+    @app.post("/boom/custom-validate")
+    async def custom_validate(payload: _CustomValidated) -> _CustomValidated:
         return payload
 
 
@@ -88,3 +106,32 @@ async def test_unknown_route_uses_the_standard_envelope(app: FastAPI) -> None:
 
     assert response.status_code == 404
     assert set(response.json()) == {"code", "message", "details"}
+
+
+async def test_custom_validator_error_is_422_not_500(app: FastAPI) -> None:
+    """Regression: Pydantic puts the ValueError object itself in ``ctx``.
+
+    Serialising that raised TypeError inside the handler, turning a 422 into a
+    500 for any schema with a custom validator.
+    """
+    _attach_failing_routes(app)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/boom/custom-validate", json={"name": "   "})
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "validation_error"
+    assert "cannot be blank" in str(body["details"]["errors"])
+
+
+async def test_validation_details_are_json_serialisable(app: FastAPI) -> None:
+    """The whole error body must survive a round trip through JSON."""
+    import json
+
+    _attach_failing_routes(app)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/boom/custom-validate", json={"name": ""})
+
+    json.dumps(response.json())

@@ -81,3 +81,23 @@ async def test_delete_removes_the_record(sqlite_session: AsyncSession) -> None:
     await repo.delete(widget)
 
     assert await repo.get(widget.id) is None
+
+
+async def test_save_reloads_server_generated_columns(sqlite_session: AsyncSession) -> None:
+    """Regression: ``updated_at`` is expired by the UPDATE that sets it.
+
+    Without the refresh inside ``save``, the next attribute access emits a lazy
+    SELECT. Under async SQLAlchemy that raises ``MissingGreenlet`` wherever it
+    happens outside a coroutine — response serialisation, for instance — so a
+    routine PATCH would return 500.
+    """
+    repo = BaseRepository(sqlite_session, Widget)
+    widget = await repo.add(Widget(name="before"))
+
+    widget.name = "after"
+    await repo.save(widget)
+
+    # Reading these must not trigger further IO.
+    assert widget.name == "after"
+    assert widget.updated_at is not None
+    assert widget.created_at is not None

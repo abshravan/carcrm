@@ -4,9 +4,8 @@ A management system for a car body workshop: customers check in at a
 self-service kiosk, reception accepts the job, an advisor assigns a technician,
 and the customer follows progress through to delivery.
 
-**Status: Milestone 1 — authentication.** Staff can sign in through the UI or
-the API, with JWT access/refresh tokens, revocable sessions, and role-based
-route guards. Customer records arrive in Milestone 2.
+**Status: Milestone 2 — customer management.** Staff sign in, then register and
+find customers by phone number, name or email. Vehicles arrive in Milestone 3.
 
 ---
 
@@ -21,6 +20,7 @@ route guards. Customer records arrive in Milestone 2.
 | Validation | Pydantic v2 |
 | Frontend | NiceGUI |
 | Auth | JWT (PyJWT) + Argon2id (argon2-cffi) |
+| Phone numbers | libphonenumber (`phonenumbers`) |
 | Tests | pytest |
 | Containers | Docker Compose |
 
@@ -113,9 +113,16 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 | GET | `/api/v1/auth/users` | Owner | List accounts, filterable by role |
 | POST | `/api/v1/auth/users/{id}/deactivate` | Owner | Block sign-in, end sessions |
 | POST | `/api/v1/auth/users/{id}/activate` | Owner | Restore sign-in |
+| GET | `/api/v1/customers` | Any staff | List and search customers |
+| GET | `/api/v1/customers/by-phone` | Any staff | Look up by phone, any format |
+| GET | `/api/v1/customers/{id}` | Any staff | One customer |
+| POST | `/api/v1/customers` | Reception+ | Register a customer |
+| PATCH | `/api/v1/customers/{id}` | Reception+ | Partial edit |
+| POST | `/api/v1/customers/{id}/archive` | Reception+ | Hide, keep history |
+| POST | `/api/v1/customers/{id}/restore` | Reception+ | Unhide |
 | GET | `/docs` | — | Swagger UI |
 
-See [`docs/api.md`](docs/api.md) for the token model and role rules.
+See [`docs/api.md`](docs/api.md) for the token model, role rules and phone handling.
 
 ---
 
@@ -163,6 +170,12 @@ start without them rather than falling back to a value an attacker could guess:
 |---|---|
 | `CARCRM_JWT_SECRET_KEY` | Signs JWTs. Minimum 32 characters. |
 | `CARCRM_UI_STORAGE_SECRET` | Signs the UI session cookie. Minimum 32 characters. |
+
+One more setting is worth checking before first use:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CARCRM_DEFAULT_PHONE_REGION` | `GB` | ISO country code used to read phone numbers typed without an international prefix. **Set this to the workshop's country** — a wrong value silently creates duplicate customers. |
 
 Because settings now include a required secret, the API is served through
 uvicorn's factory mode (`backend.main:create_app --factory`) — there is no

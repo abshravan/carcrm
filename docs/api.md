@@ -91,6 +91,56 @@ No account self-registration: staff accounts are created by an owner, or by the
 CLI for the first one. No password-reset email — there is no mail transport
 until Milestone 11, and a half-built reset flow is worse than none.
 
+## Endpoints — customers
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/customers` | Any staff | List and search (`?search=`, `?include_archived=`) |
+| GET | `/customers/by-phone` | Any staff | Look up by phone number, any format |
+| GET | `/customers/{id}` | Any staff | One customer |
+| POST | `/customers` | Reception+ | Register |
+| PATCH | `/customers/{id}` | Reception+ | Partial edit |
+| POST | `/customers/{id}/archive` | Reception+ | Hide from lists, keep history |
+| POST | `/customers/{id}/restore` | Reception+ | Unhide |
+
+"Reception+" means reception, advisor or owner. **Read is deliberately wider
+than write**: a technician needs the customer's name on a job sheet but has no
+reason to edit the record.
+
+### Phone numbers are the identity
+
+`phone` is accepted in any common format and stored in canonical E.164. The
+response carries both:
+
+```json
+{ "phone": "+447712345678", "phone_display": "07712 345678" }
+```
+
+`phone_display` is derived, not stored — it depends on the deployment's
+`CARCRM_DEFAULT_PHONE_REGION`, and a second stored column would be one more
+thing to keep in step.
+
+Registering a number that already exists returns `409` naming the existing
+customer, because reception's next action is to open that record:
+
+```json
+{
+  "code": "conflict",
+  "message": "Priya Sharma is already registered with this phone number",
+  "details": { "phone": "+447712345678", "customer_id": "…" }
+}
+```
+
+An unparseable number is `422`; an unknown one on `/by-phone` is `404`.
+
+### Archive, not delete
+
+There is no `DELETE`. Milestone 5 hangs jobs off the customer row, so a
+receptionist tidying the list must not take a vehicle's service history with
+it. Archiving hides a customer from the default list; the record stays
+reachable by ID, and **its phone number still blocks re-registration** —
+otherwise archiving would be a route to duplicate records.
+
 ## Conventions
 
 ### Status codes

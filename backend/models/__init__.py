@@ -5,7 +5,8 @@ populate ``Base.metadata``; a model that is not imported is invisible to
 autogenerate, which will then propose dropping its table.
 """
 
+from backend.models.customer import Customer
 from backend.models.refresh_token import RefreshToken
 from backend.models.user import User, UserRole
 
-__all__ = ["RefreshToken", "User", "UserRole"]
+__all__ = ["Customer", "RefreshToken", "User", "UserRole"]

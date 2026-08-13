@@ -8,6 +8,8 @@ regardless of where the failure originated.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
+from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -43,6 +45,25 @@ async def _handle_http_error(_: Request, exc: Exception) -> JSONResponse:
     )
 
 
+def _serialisable_errors(errors: Sequence[Any]) -> list[dict[str, Any]]:
+    """Strip the non-JSON-serialisable parts of Pydantic's error list.
+
+    When a custom field validator raises ``ValueError``, Pydantic puts the
+    exception *object* in the error's ``ctx``. Passing that to ``json.dumps``
+    raises ``TypeError``, turning a 422 into a 500 — so every value in ``ctx``
+    is coerced to a string, and ``url`` (a link to Pydantic's docs) is dropped
+    as noise a client cannot act on.
+    """
+    cleaned: list[dict[str, Any]] = []
+    for error in errors:
+        item = {key: value for key, value in error.items() if key not in {"ctx", "url"}}
+        context = error.get("ctx")
+        if context:
+            item["ctx"] = {key: str(value) for key, value in context.items()}
+        cleaned.append(item)
+    return cleaned
+
+
 async def _handle_request_validation(_: Request, exc: Exception) -> JSONResponse:
     """Report request-schema violations with per-field detail."""
     assert isinstance(exc, RequestValidationError)  # noqa: S101
@@ -51,7 +72,7 @@ async def _handle_request_validation(_: Request, exc: Exception) -> JSONResponse
         ErrorResponse(
             code="validation_error",
             message="Request validation failed",
-            details={"errors": exc.errors()},
+            details={"errors": _serialisable_errors(exc.errors())},
         ),
     )
 
