@@ -40,13 +40,22 @@ class ApiClient:
 
     Args:
         settings: Frontend settings supplying the base URL and timeout.
-        access_token: Bearer token attached to every request when present.
+        access_token: Staff bearer token, attached when present.
+        device_token: Kiosk device token, attached when present. A client
+            carries one or the other, never both — the kiosk is a terminal, not
+            a signed-in person.
     """
 
-    def __init__(self, settings: FrontendSettings, access_token: str | None = None) -> None:
+    def __init__(
+        self,
+        settings: FrontendSettings,
+        access_token: str | None = None,
+        device_token: str | None = None,
+    ) -> None:
         self._base_url = settings.api_base_url.rstrip("/")
         self._timeout = settings.request_timeout_seconds
         self._access_token = access_token
+        self._device_token = device_token
 
     async def get(self, path: str) -> dict[str, Any]:
         """Issue a GET request and return the decoded JSON body."""
@@ -69,7 +78,11 @@ class ApiClient:
     ) -> dict[str, Any]:
         """Perform a request, translating every failure into :class:`ApiError`."""
         url = f"{self._base_url}/{path.lstrip('/')}"
-        headers = {"Authorization": f"Bearer {self._access_token}"} if self._access_token else {}
+        headers: dict[str, str] = {}
+        if self._access_token:
+            headers["Authorization"] = f"Bearer {self._access_token}"
+        if self._device_token:
+            headers["X-Kiosk-Token"] = self._device_token
 
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:

@@ -35,6 +35,15 @@ class FrontendSettings(BaseSettings):
         ),
     )
 
+    kiosk_token: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Device token for this terminal, from `backend.cli enrol-kiosk`. "
+            "Set only on tablets that should run the customer kiosk; the "
+            "/kiosk page explains itself rather than failing when it is absent."
+        ),
+    )
+
     @field_validator("storage_secret")
     @classmethod
     def _reject_weak_secret(cls, value: SecretStr) -> SecretStr:

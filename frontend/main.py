@@ -12,7 +12,7 @@ from nicegui import ui
 
 from backend.core.logging import configure_logging
 from frontend.config import get_frontend_settings
-from frontend.pages import customers, home, login, vehicles
+from frontend.pages import customers, home, kiosk, login, vehicles
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ def main() -> None:
     login.register()
     customers.register()
     vehicles.register()
+    kiosk.register()
 
     logger.info(
         "Starting UI on %s:%s → API %s", settings.host, settings.port, settings.api_base_url

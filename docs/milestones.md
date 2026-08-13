@@ -9,7 +9,7 @@ before the milestone that needs it.
 | 1 | Authentication | ✅ Complete |
 | 2 | Customer management | ✅ Complete |
 | 3 | Vehicle management | ✅ Complete |
-| 4 | Customer kiosk | ⬜ Not started |
+| 4 | Customer kiosk | ✅ Complete |
 | 5 | Job creation | ⬜ Not started |
 | 6 | Reception dashboard | ⬜ Not started |
 | 7 | Workshop dashboard | ⬜ Not started |
@@ -229,6 +229,69 @@ documents. None has a consumer until jobs exist.
 - Plate substring search cannot use the btree index, same as customer names.
 - No merge tool for vehicles duplicated before this milestone.
 - The Milestone 1 login rate-limit gap is still open.
+
+## Milestone 4 — Customer kiosk
+
+**Delivered**
+
+- `kiosk_devices` table, revision `0005_kiosk_devices`
+- Device tokens: generated once, stored as SHA-256, revocable
+- Owner-only enrolment via API and `backend.cli enrol-kiosk`
+- A narrow kiosk API: lookup, self-registration, add vehicle, list vehicles
+- Per-device rate limiting on lookup, with a reusable sliding-window limiter
+- Touch-first kiosk UI: numeric keypad, one question per screen, Start again
+- 367 tests, 94% coverage
+
+**The identity decision**
+
+Customers do **not** authenticate. There is no message transport until
+Milestone 11, and a half-built OTP flow is worse than none. The kiosk instead
+authenticates as a *device*: staff enrol a tablet once, and physical presence
+in the workshop is the trust boundary.
+
+**The residual risk, stated plainly.** Someone standing at an enrolled terminal
+can type phone numbers and learn whether each belongs to a customer, and a
+first name if so. Three things bound it: the device must be enrolled, lookups
+are limited to 10 per minute per device, and the response carries only a first
+name and the customer's vehicles — no surname, email or notes. When SMS exists
+in Milestone 11, an OTP step on the lookup closes it properly, and the schema
+was designed so that is an additive table rather than a migration.
+
+**Design decisions**
+
+*SHA-256 for device tokens, Argon2 for passwords.* Argon2 is slow on purpose,
+to make guessing a low-entropy human password expensive. A 256-bit random token
+cannot be guessed, so a slow hash would buy nothing and be paid on every
+request.
+
+*The kiosk composes the customer and vehicle services, not their repositories.*
+A kiosk registration is subject to exactly the same rules as one typed by
+reception. A second, laxer path into the same data is how invariants rot.
+
+*No kiosk session table.* A walk-up lives in the page's server-side state and
+is discarded at the end. Nothing about a customer persists on the device.
+
+*An archived customer reads as unknown.* Archiving is a staff-facing state; a
+terminal has no business telling someone their record was retired.
+
+*In-memory rate limiting.* Correct for the single API process this workshop
+runs, needs no new infrastructure, and honest about its limit: with more than
+one process the effective allowance multiplies. The interface does not change
+when the counter moves to Redis.
+
+**Deliberately excluded**
+
+Creating the job request — that is Milestone 5, and the final kiosk screen says
+so rather than pretending. Also excluded: OTP, customer accounts, a staff screen
+for managing terminals (the CLI and API cover enrolment), and idle-timeout
+auto-reset on the terminal.
+
+**Known gaps**
+
+- No idle timeout: a customer who walks away mid-flow leaves their first name
+  on screen until the next person presses Start again.
+- Rate limiting is per process, and applies only to kiosk lookup. The Milestone 1
+  login gap is still open, though the limiter that would close it now exists.
 
 ## Target workflow
 

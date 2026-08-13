@@ -5,7 +5,7 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Four tables, through revision `0004_vehicles`.
+Five tables, through revision `0005_kiosk_devices`.
 
 ### `users` — staff accounts
 
@@ -101,6 +101,29 @@ Both relationships are declared `lazy="raise"`. In async SQLAlchemy an
 unintended lazy load surfaces as `MissingGreenlet`, often during response
 serialisation; raising at development time instead forces callers to eager-load
 explicitly, which is what the vehicle repository does on every read.
+
+### `kiosk_devices` — enrolled terminals
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK |
+| `name`, `location` | `varchar` | How staff recognise the tablet |
+| `token_hash` | `varchar(64)` | **Unique index.** SHA-256 of the device token |
+| `is_active` | `boolean` | Revoked terminals fail on their next request |
+| `last_seen_at` | `timestamptz` | Spots a terminal that has been unplugged |
+
+Only the digest is stored; the plaintext token exists once, at enrolment. A
+leaked table therefore yields no usable credential.
+
+SHA-256 here, not Argon2 — the opposite of the choice for passwords, and
+deliberately so. Argon2 is slow to make guessing a low-entropy human password
+expensive. A 256-bit random token cannot be guessed, so a slow hash would buy
+nothing and would be paid on every kiosk request.
+
+There is **no kiosk session table**. A walk-up is held entirely in the page's
+server-side state and discarded when the customer finishes; nothing about them
+persists on the device between visits. Milestone 5 introduces the job record
+that gives a visit a lasting identity.
 
 ### The target model, for context — the rest is not built yet:
 

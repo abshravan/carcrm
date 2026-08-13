@@ -192,6 +192,67 @@ booking work against one would quietly resurrect it downstream.
 Cars get sold, so `PATCH` accepts `customer_id`: the vehicle transfers and keeps
 its identity and service history rather than being re-registered.
 
+## Endpoints — kiosk
+
+Two groups behind two different credentials. No route accepts both.
+
+**Terminal management** — staff bearer token, owner only:
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/kiosk/devices` | Enrol a terminal; returns the token **once** |
+| GET | `/kiosk/devices` | List terminals (never includes tokens) |
+| POST | `/kiosk/devices/{id}/revoke` | Revoke |
+| POST | `/kiosk/devices/{id}/restore` | Restore |
+
+**The walk-up flow** — `X-Kiosk-Token` header, no user:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/kiosk/me` | Confirm the terminal is authorised |
+| POST | `/kiosk/lookup` | "Have we met?" by phone number |
+| POST | `/kiosk/customers` | Register a walk-up customer |
+| POST | `/kiosk/vehicles` | Add a vehicle |
+| GET | `/kiosk/customers/{id}/vehicles` | The customer's vehicles |
+
+### Why a device token and not a customer login
+
+Customers do not have accounts. Asking someone to create one at a self-service
+terminal would defeat the terminal. The trust boundary is therefore **physical**:
+you must be standing at an enrolled tablet in the workshop.
+
+That is a real trade-off, not an oversight. Someone at the terminal can type
+numbers and learn whether each belongs to a customer, and a first name if so.
+It is bounded three ways: the device must be enrolled, lookups are rate-limited
+per device (10 per minute), and the response carries the least that works.
+
+### What a lookup discloses
+
+```json
+{
+  "known": true,
+  "customer_id": "…",
+  "first_name": "Priya",
+  "vehicles": [{ "id": "…", "registration_display": "AB12 CDE", "description": "Ford Focus" }]
+}
+```
+
+A **first name only** — enough to greet someone and for them to recognise
+themselves, less to hand to whoever is standing there. No surname, no email, no
+notes. An unknown number returns `known: false`, which is a normal answer, not
+an error: it is how a new customer starts. An **archived** customer also reads
+as unknown, because being archived is a staff-facing state.
+
+Exceeding the rate limit returns `429` with `retry_after_seconds`.
+
+### The kiosk is not a second way in
+
+Kiosk writes call the same customer and vehicle services as the staff screens,
+so phone normalisation, plate normalisation, duplicate rejection and the
+archived-customer rule all apply identically. A device token gets `401` on
+every staff endpoint, and a staff bearer token gets `401` on `/kiosk/me` —
+both are covered by tests.
+
 ## Conventions
 
 ### Status codes

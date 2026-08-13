@@ -10,6 +10,7 @@ Usage::
     python -m backend.cli create-user --email owner@shop.com --role owner
     python -m backend.cli list-users
     python -m backend.cli purge-expired-tokens
+    python -m backend.cli enrol-kiosk --name "Reception tablet"
 """
 
 from __future__ import annotations
@@ -28,10 +29,17 @@ from backend.core.exceptions import AppError
 from backend.core.logging import configure_logging
 from backend.database.session import Database
 from backend.models.user import UserRole
+from backend.repositories.customer import CustomerRepository
+from backend.repositories.kiosk_device import KioskDeviceRepository
 from backend.repositories.refresh_token import RefreshTokenRepository
 from backend.repositories.user import UserRepository
+from backend.repositories.vehicle import VehicleRepository
+from backend.schemas.kiosk import KioskDeviceCreate
 from backend.schemas.user import UserCreate
 from backend.services.auth import AuthService
+from backend.services.customer import CustomerService
+from backend.services.kiosk import KioskService
+from backend.services.vehicle import VehicleService
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +110,40 @@ async def _purge_expired_tokens() -> int:
     return 0
 
 
+async def _enrol_kiosk(name: str, location: str | None) -> int:
+    """Enrol a kiosk terminal and print its token once. Returns an exit code."""
+    settings = get_settings()
+    database = Database(settings)
+    try:
+        async for session in database.session():
+            service = KioskService(
+                devices=KioskDeviceRepository(session),
+                customers=CustomerService(customers=CustomerRepository(session), settings=settings),
+                vehicles=VehicleService(
+                    vehicles=VehicleRepository(session),
+                    customers=CustomerRepository(session),
+                    settings=settings,
+                ),
+                settings=settings,
+            )
+            try:
+                payload = KioskDeviceCreate(name=name, location=location)
+            except PydanticValidationError as exc:
+                print(f"Invalid input: {exc}", file=sys.stderr)  # noqa: T201
+                return 1
+
+            device, token = await service.enrol(payload)
+            print(f"Enrolled '{device.name}' with id {device.id}")  # noqa: T201
+            print()  # noqa: T201
+            print("Device token (shown once — configure the terminal now):")  # noqa: T201
+            print(f"  {token}")  # noqa: T201
+            print()  # noqa: T201
+            print("Set it on the kiosk as CARCRM_UI_KIOSK_TOKEN.")  # noqa: T201
+    finally:
+        await database.dispose()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the argument parser for the CLI."""
     parser = argparse.ArgumentParser(prog="python -m backend.cli", description=__doc__)
@@ -115,6 +157,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--password",
         help="Prompted for interactively when omitted, which keeps it out of shell history.",
     )
+
+    kiosk = subparsers.add_parser("enrol-kiosk", help="Enrol a kiosk terminal")
+    kiosk.add_argument("--name", required=True, help="How staff will recognise this terminal")
+    kiosk.add_argument("--location", help="Where it stands, e.g. 'Reception desk'")
 
     subparsers.add_parser("list-users", help="List staff accounts")
     subparsers.add_parser("purge-expired-tokens", help="Delete expired refresh tokens")
@@ -132,6 +178,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_list_users())
     if args.command == "purge-expired-tokens":
         return asyncio.run(_purge_expired_tokens())
+    if args.command == "enrol-kiosk":
+        return asyncio.run(_enrol_kiosk(args.name, args.location))
 
     return 1  # pragma: no cover - argparse rejects unknown commands first
 

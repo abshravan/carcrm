@@ -4,9 +4,10 @@ A management system for a car body workshop: customers check in at a
 self-service kiosk, reception accepts the job, an advisor assigns a technician,
 and the customer follows progress through to delivery.
 
-**Status: Milestone 3 — vehicle management.** Staff sign in, register customers
-by phone number, and register the vehicles those customers bring in. The kiosk
-that ties them together arrives in Milestone 4.
+**Status: Milestone 4 — customer kiosk.** Staff sign in and manage customers and
+vehicles; customers identify themselves at a self-service terminal, register if
+new, and choose the vehicle they have brought in. Turning that into a job
+request is Milestone 5.
 
 ---
 
@@ -75,6 +76,17 @@ python -m backend.cli purge-expired-tokens
 
 Roles: `owner`, `advisor`, `reception`, `technician`.
 
+### Setting up a kiosk terminal
+
+```bash
+python -m backend.cli enrol-kiosk --name "Reception tablet" --location "Front desk"
+```
+
+The token is printed **once**. Set it on the tablet as `CARCRM_UI_KIOSK_TOKEN`
+and open `/kiosk`. Without the token that page explains what is missing rather
+than failing. Revoke a lost tablet from `POST /api/v1/kiosk/devices/{id}/revoke`
+— it stops working on its next request.
+
 ---
 
 ## Project layout
@@ -129,10 +141,17 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 | PATCH | `/api/v1/vehicles/{id}` | Reception+ | Edit, or transfer to a new owner |
 | POST | `/api/v1/vehicles/{id}/archive` | Reception+ | Hide, keep history |
 | POST | `/api/v1/vehicles/{id}/restore` | Reception+ | Unhide |
+| POST | `/api/v1/kiosk/devices` | Owner | Enrol a terminal (token shown once) |
+| GET | `/api/v1/kiosk/devices` | Owner | List terminals |
+| POST | `/api/v1/kiosk/lookup` | Kiosk | "Have we met?" by phone number |
+| POST | `/api/v1/kiosk/customers` | Kiosk | Customer registers themselves |
+| POST | `/api/v1/kiosk/vehicles` | Kiosk | Customer adds a vehicle |
 | GET | `/docs` | — | Swagger UI |
 
-See [`docs/api.md`](docs/api.md) for the token model, role rules, and how phone
-numbers and plates are normalised.
+"Kiosk" means an enrolled terminal presenting `X-Kiosk-Token`, not a signed-in
+user. See [`docs/api.md`](docs/api.md) for the token model, role rules, how
+phone numbers and plates are normalised, and what the kiosk deliberately does
+and does not disclose.
 
 ---
 

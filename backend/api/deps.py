@@ -12,20 +12,23 @@ from collections.abc import AsyncIterator, Callable
 from typing import Annotated
 
 from fastapi import Depends, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.config import Settings
 from backend.core.exceptions import PermissionDeniedError
 from backend.database.session import Database
+from backend.models.kiosk_device import KioskDevice
 from backend.models.user import User, UserRole
 from backend.repositories.customer import CustomerRepository
+from backend.repositories.kiosk_device import KioskDeviceRepository
 from backend.repositories.refresh_token import RefreshTokenRepository
 from backend.repositories.user import UserRepository
 from backend.repositories.vehicle import VehicleRepository
 from backend.services.auth import AuthenticationError, AuthService
 from backend.services.customer import CustomerService
 from backend.services.health import HealthService
+from backend.services.kiosk import DeviceNotAuthorisedError, KioskService
 from backend.services.vehicle import VehicleService
 
 logger = logging.getLogger(__name__)
@@ -161,3 +164,51 @@ def get_vehicle_service(session: SessionDep, settings: SettingsDep) -> VehicleSe
 
 
 VehicleServiceDep = Annotated[VehicleService, Depends(get_vehicle_service)]
+
+
+# --- Kiosk ---------------------------------------------------------------
+
+# A terminal presents a long-lived device token, not a user's bearer token.
+# auto_error=False so a missing header produces our own error envelope.
+_kiosk_scheme = APIKeyHeader(
+    name="X-Kiosk-Token",
+    auto_error=False,
+    description="Token issued when the terminal was enrolled",
+)
+
+
+def get_kiosk_service(session: SessionDep, settings: SettingsDep) -> KioskService:
+    """Construct the kiosk service for this request.
+
+    It composes the customer and vehicle services rather than their
+    repositories, so the kiosk cannot become a second, laxer path into the
+    same data.
+    """
+    return KioskService(
+        devices=KioskDeviceRepository(session),
+        customers=get_customer_service(session, settings),
+        vehicles=get_vehicle_service(session, settings),
+        settings=settings,
+    )
+
+
+KioskServiceDep = Annotated[KioskService, Depends(get_kiosk_service)]
+
+
+async def get_current_kiosk(
+    service: KioskServiceDep,
+    token: Annotated[str | None, Depends(_kiosk_scheme)],
+) -> KioskDevice:
+    """Resolve the terminal from its ``X-Kiosk-Token`` header.
+
+    Raises:
+        DeviceNotAuthorisedError: If the header is missing, unrecognised, or
+            the device has been revoked.
+    """
+    if not token:
+        msg = "This terminal is not authorised"
+        raise DeviceNotAuthorisedError(msg)
+    return await service.authenticate_device(token)
+
+
+CurrentKiosk = Annotated[KioskDevice, Depends(get_current_kiosk)]

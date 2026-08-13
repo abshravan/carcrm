@@ -60,9 +60,9 @@ Start with `make ui`, open <http://localhost:8080>.
 | # | Step | Expected | Observed |
 |---|---|---|---|
 | 22 | `make lint` | `All checks passed!` | ✅ |
-| 23 | `make typecheck` | `Success: no issues found in 76 source files` | ✅ |
+| 23 | `make typecheck` | `Success: no issues found in 87 source files` | ✅ |
 | 24 | `make test` | Unit tests pass, integration skipped | ✅ |
-| 25 | `pytest` with `CARCRM_TEST_DATABASE_URL` set | 314 passed, 95% coverage | ✅ |
+| 25 | `pytest` with `CARCRM_TEST_DATABASE_URL` set | 367 passed, 94% coverage | ✅ |
 
 ## Edge and failure cases covered by automated tests
 
@@ -329,6 +329,93 @@ Start with `make ui`, open <http://localhost:8080>.
 | Owner loaded on the created vehicle | `test_the_owner_is_loaded_on_the_returned_vehicle` |
 | Two vehicles may both have no VIN | `test_two_vehicles_may_both_have_no_vin` |
 | Archived plate still blocks re-registration | `test_an_archived_plate_still_blocks_re_registration` |
+
+---
+
+# Milestone 4 — Customer kiosk
+
+## Setup
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 124 | `alembic heads` | One head (`0005_kiosk_devices`) | ✅ |
+| 125 | `upgrade` → `downgrade base` → `upgrade` | 5 / 5 / 5 revisions | ✅ |
+| 126 | `alembic revision --autogenerate` | No drift | ✅ |
+| 127 | `backend.cli enrol-kiosk` | Prints the token once, with setup instructions | ✅ |
+
+## Device authentication
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 128 | `GET /kiosk/me` with a valid token | `200`, names the terminal | ✅ |
+| 129 | No token | `401 device_not_authorised` | ✅ |
+| 130 | Made-up token | `401` | ✅ |
+| 131 | Staff bearer token on `/kiosk/me` | `401` — credentials are not interchangeable | ✅ |
+| 132 | Owner revokes the terminal | Next request `401` "has been revoked" | ✅ |
+| 133 | Owner restores it | Works again | ✅ |
+| 134 | `GET /kiosk/devices` | No token string anywhere in the response | ✅ |
+
+## Isolation — a kiosk token must not reach staff data
+
+| # | Endpoint with `X-Kiosk-Token` | Expected | Observed |
+|---|---|---|---|
+| 135 | `/customers` | `401` | ✅ |
+| 136 | `/vehicles` | `401` | ✅ |
+| 137 | `/auth/me` | `401` | ✅ |
+| 138 | `/auth/users` | `401` | ✅ |
+| 139 | `POST /kiosk/devices` with a kiosk token | `401` — no self-escalation | ✅ |
+
+## The walk-up flow
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 140 | Lookup a known number as `+44 7712 345678` | `known: true`, greets "Priya" | ✅ |
+| 141 | Same lookup — surname, email, notes | **None disclosed** | ✅ |
+| 142 | Lookup an unknown number | `known: false`, not an error | ✅ |
+| 143 | Lookup an archived customer | Reads as unknown | ✅ |
+| 144 | Malformed number | `422` | ✅ |
+| 145 | Self-register, then look up again | Recognised, greeted by first name | ✅ |
+| 146 | Self-register an existing number | `409`, same rule as reception | ✅ |
+| 147 | Add a vehicle typed `cd56 efg` | Stored `CD56EFG` | ✅ |
+| 148 | 14 rapid lookups | `429` once the allowance is spent | ✅ |
+| 149 | The `429` body | `rate_limited` with `retry_after_seconds` | ✅ |
+
+## Kiosk UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 150 | Open `/kiosk` on a portrait tablet | Numeric keypad, one question, no staff chrome | ✅ |
+| 151 | Tap a known number → Continue | "Hello, Priya" with her two vehicles | ✅ |
+| 152 | Same screen | Surname not shown | ✅ |
+| 153 | Tap a vehicle | Confirmation naming that vehicle | ✅ |
+| 154 | Press Finish | Back to the first question | ✅ |
+| 155 | After Finish | Previous customer's name gone from the page | ✅ |
+| 156 | Tap an unknown number | Asks for a name | ✅ |
+| 157 | Enter a name → Continue | Registered, moves to the vehicle step | ✅ |
+| 158 | Add `ef78 ghi` | Confirmation shows `EF78 GHI` | ✅ |
+| 159 | Add a plate another customer holds | In-dialog "already registered" | ✅ |
+| 160 | Invalid phone number at the keypad | Stays on the screen with a message | ✅ |
+| 161 | Browser console | No JavaScript errors throughout | ✅ |
+| 162 | `/kiosk` with no `CARCRM_UI_KIOSK_TOKEN` | Explains setup rather than failing | ✅ |
+
+## Milestone 4 edge and failure cases covered by automated tests
+
+| Case | Test |
+|---|---|
+| Token never returned after enrolment | `test_the_token_is_never_returned_again` |
+| Reception cannot enrol a terminal | `test_reception_cannot_enrol` |
+| A kiosk token cannot enrol another terminal | `test_a_kiosk_token_cannot_enrol_another_terminal` |
+| Staff token is not a kiosk token | `test_a_staff_bearer_token_is_not_a_kiosk_token` |
+| Revoked terminal rejected | `test_a_revoked_terminal_is_rejected` |
+| Lookup discloses no more than a first name | `test_the_lookup_discloses_no_more_than_a_first_name` |
+| Archived customer reads as unknown | `test_an_archived_customer_reads_as_unknown` |
+| Unknown number is not an error | `test_an_unknown_number_is_a_normal_answer` |
+| Kiosk token rejected on every staff endpoint | `TestKioskCannotReachStaffData` |
+| Vehicle list exposes only three fields | `test_the_vehicle_list_discloses_only_what_is_needed` |
+| Kiosk duplicate rules match reception's | `test_an_existing_number_is_a_conflict`, `test_a_duplicate_plate_is_rejected` |
+| Sliding window does not double at a boundary | `test_the_window_slides_rather_than_resetting` |
+| One busy terminal does not lock out another | `test_keys_are_counted_independently` |
+| Partial token match does not verify | `test_a_token_sharing_a_prefix_does_not_verify` |
 
 ## Not verified in this environment
 
