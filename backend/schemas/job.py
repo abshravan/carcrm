@@ -93,6 +93,10 @@ class JobRead(BaseModel):
     assigned_at: datetime | None = Field(
         default=None, description="When the current technician was put on it."
     )
+    started_at: datetime | None = Field(
+        default=None,
+        description="When a technician picked it up. Distinct from being assigned it.",
+    )
     customer: JobCustomerSummary
     vehicle: JobVehicleSummary
     created_by_name: str | None = Field(
@@ -124,6 +128,7 @@ class JobRead(BaseModel):
             assigned_technician_id=assignment.technician_id if assignment else None,
             assigned_technician_name=assignment.technician.full_name if assignment else None,
             assigned_at=assignment.assigned_at if assignment else None,
+            started_at=job.started_at,
             customer=JobCustomerSummary.model_validate(job.customer),
             vehicle=JobVehicleSummary(
                 id=job.vehicle.id,

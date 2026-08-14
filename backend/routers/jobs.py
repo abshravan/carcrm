@@ -91,6 +91,37 @@ async def list_technicians(service: JobServiceDep, _: CurrentUser) -> list[Techn
 
 
 @router.get(
+    "/mine",
+    response_model=Page[JobRead],
+    summary="The jobs on my bench",
+    description=(
+        "Jobs currently assigned to the caller. Defaults to work still to be "
+        "done — a car delivered last month is not on anybody's bench, and the "
+        "assignment row stays open on a closed job."
+    ),
+    responses=UNAUTHORISED,
+)
+async def list_my_jobs(
+    service: JobServiceDep,
+    settings: SettingsDep,
+    user: CurrentUser,
+    status_filter: Annotated[
+        list[JobStatus] | None, Query(alias="status", description="Repeatable.")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[JobRead]:
+    """Return the caller's own assigned jobs."""
+    jobs, total = await service.assigned_to(
+        user, statuses=status_filter, limit=limit, offset=offset
+    )
+    return Page[JobRead](
+        items=[JobRead.from_model(job, region=settings.default_region) for job in jobs],
+        meta=PageMeta(total=total, limit=limit, offset=offset),
+    )
+
+
+@router.get(
     "",
     response_model=Page[JobRead],
     summary="List and search jobs",
@@ -260,6 +291,28 @@ async def set_job_estimate(
     job = await service.set_estimated_completion(
         job_id, estimated_completion=payload.estimated_completion
     )
+    return JobRead.from_model(job, region=settings.default_region)
+
+
+@router.post(
+    "/{job_id}/start",
+    response_model=JobRead,
+    summary="Start work on a job",
+    description=(
+        "The assigned technician, or an advisor or owner on their behalf. Only "
+        "an accepted job with somebody on it can be started — a technician "
+        "cannot start work that is on somebody else's bench."
+    ),
+    responses={**UNAUTHORISED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+async def start_job(
+    job_id: uuid.UUID,
+    service: JobServiceDep,
+    settings: SettingsDep,
+    user: CurrentUser,
+) -> JobRead:
+    """Move a job into progress."""
+    job = await service.start(job_id, started_by=user)
     return JobRead.from_model(job, region=settings.default_region)
 
 

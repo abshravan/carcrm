@@ -14,6 +14,7 @@ from frontend.api_client import ApiError
 from frontend.components.layout import page_shell
 from frontend.config import get_frontend_settings
 from frontend.pages.reception import DASHBOARD_ROLES
+from frontend.pages.technician import TECHNICIAN_ROLES, TECHNICIAN_ROUTE
 from frontend.pages.workshop import WORKSHOP_ROLES
 from frontend.session import authed_client, current_user, is_authenticated, logout
 from frontend.theme import CARD_CLASSES, TOUCH_BUTTON_CLASSES
@@ -22,7 +23,6 @@ from frontend.theme import CARD_CLASSES, TOUCH_BUTTON_CLASSES
 # them. Shown now so the shape of the app is visible during review.
 _PLANNED_ROLES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("Customer Kiosk", "directions_car", "Milestone 4", ()),
-    ("Technician", "engineering", "Milestone 8", ("technician",)),
     ("Owner", "insights", "Milestone 12", ("owner",)),
 )
 
@@ -79,6 +79,12 @@ def _render_account_card() -> None:
             if role in WORKSHOP_ROLES:
                 ui.button(
                     "Workshop", icon="build", on_click=lambda: ui.navigate.to(WORKSHOP_ROUTE)
+                ).classes(TOUCH_BUTTON_CLASSES)
+            if role in TECHNICIAN_ROLES:
+                ui.button(
+                    "My work",
+                    icon="engineering",
+                    on_click=lambda: ui.navigate.to(TECHNICIAN_ROUTE),
                 ).classes(TOUCH_BUTTON_CLASSES)
             ui.button("Sign out", icon="logout", on_click=logout).classes(
                 TOUCH_BUTTON_CLASSES

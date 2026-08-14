@@ -20,7 +20,12 @@ import uuid
 from datetime import UTC, date, datetime
 
 from backend.core.config import Settings
-from backend.core.exceptions import ConflictError, NotFoundError, ValidationError
+from backend.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 from backend.models.job import (
     ALLOWED_TRANSITIONS,
     ASSIGNABLE_STATUSES,
@@ -306,6 +311,103 @@ class JobService:
             open_total=sum(counts[status] for status in OPEN_STATUSES),
             overdue=overdue,
             unassigned=unassigned,
+        )
+
+    # --- Work ------------------------------------------------------------
+
+    async def start(self, job_id: uuid.UUID, *, started_by: User) -> Job:
+        """Mark a job as being worked on.
+
+        The transition assignment deliberately did *not* make. A job becomes
+        ``in_progress`` when somebody picks up a spanner, not when their name
+        goes on a list — otherwise a customer is told work has begun because an
+        advisor tidied the board on Friday afternoon.
+
+        Somebody must already be on the job. Starting unassigned work would
+        produce a car in progress that no screen can attribute to anybody, and
+        the workshop dashboard would show it as waiting to be given out while
+        it was already in bits.
+
+        Raises:
+            NotFoundError: If no such job exists.
+            ConflictError: If the job is not accepted, or nobody is on it.
+            PermissionDeniedError: If a technician tries to start somebody
+                else's job.
+        """
+        job = await self.get(job_id)
+        self._require_transition(job, JobStatus.IN_PROGRESS)
+
+        assignment = await self._assignments.active_for_job(job_id)
+        if assignment is None:
+            msg = f"Nobody is on {job.reference} yet"
+            raise ConflictError(msg, details={"job_id": str(job_id)})
+
+        self._require_may_work_on(job, assignment, started_by)
+
+        job.status = JobStatus.IN_PROGRESS
+        job.started_at = datetime.now(UTC)
+        await self._jobs.save(job)
+        logger.info(
+            "Job started",
+            extra={
+                "job_id": str(job_id),
+                "reference": job.reference,
+                "technician_id": str(assignment.technician_id),
+            },
+        )
+        return await self.get(job_id)
+
+    async def assigned_to(
+        self,
+        user: User,
+        *,
+        statuses: list[JobStatus] | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[Job], int]:
+        """Return the jobs currently on this person's bench.
+
+        Defaults to the assignable statuses rather than everything: a
+        technician's screen is a list of work to do, and a car delivered last
+        month is not work to do. The assignment row stays open on a closed job
+        — nobody unassigns a car that has been driven away — so without this
+        filter the list would only ever grow.
+        """
+        return await self._jobs.search(
+            technician_id=user.id,
+            statuses=statuses if statuses is not None else sorted(ASSIGNABLE_STATUSES),
+            limit=limit,
+            offset=offset,
+        )
+
+    @staticmethod
+    def _require_may_work_on(job: Job, assignment: JobAssignment, user: User) -> None:
+        """Reject anyone who has no business starting this particular job.
+
+        Two ways to qualify: be the technician it is on, or run the workshop.
+        Advisors and owners are unrestricted because they legitimately press
+        this on a technician's behalf — somebody with their hands full of
+        filler is not going to stop and find a tablet.
+
+        Reception is not on that list, for the same reason it cannot assign:
+        taking a vehicle in and putting work in hand are different decisions.
+
+        This cannot be a route guard. It is authorisation about *this row*, and
+        the route cannot know who is on the job without loading it.
+        """
+        if user.role in {UserRole.ADVISOR, UserRole.OWNER}:
+            return
+        if user.role is UserRole.TECHNICIAN and assignment.technician_id == user.id:
+            return
+
+        msg = (
+            f"{job.reference} is not on your bench"
+            if user.role is UserRole.TECHNICIAN
+            else f"Your role does not permit starting work on {job.reference}"
+        )
+        raise PermissionDeniedError(
+            msg,
+            details={"job_id": str(job.id), "assigned_to": str(assignment.technician_id)},
         )
 
     # --- Assignment ------------------------------------------------------

@@ -260,6 +260,7 @@ both are covered by tests.
 | GET | `/jobs/visit-reasons` | Any staff | Selectable reasons, with wording |
 | GET | `/jobs/summary` | Any staff | Counts by status, plus open, overdue and unassigned totals |
 | GET | `/jobs/technicians` | Any staff | Technicians with their current workload |
+| GET | `/jobs/mine` | Any staff | The caller's own bench |
 | GET | `/jobs` | Any staff | List and search (`?search=`, `?status=`, `?customer_id=`) |
 | GET | `/jobs/by-reference/{ref}` | Any staff | Find by job number, case-insensitive |
 | GET | `/jobs/{id}` | Any staff | One job |
@@ -268,6 +269,7 @@ both are covered by tests.
 | GET | `/jobs/{id}/assignments` | Any staff | Who has worked on it, oldest first |
 | POST | `/jobs/{id}/assign` | Advisor+ | Put a technician on it |
 | POST | `/jobs/{id}/unassign` | Advisor+ | Take the technician off it |
+| POST | `/jobs/{id}/start` | Assignee, advisor+ | Start work on it |
 | POST | `/jobs/{id}/accept` | Reception+ | Take a job in, optionally promising a day |
 | PATCH | `/jobs/{id}/estimate` | Reception+ | Set or clear the estimated completion date |
 | GET | `/kiosk/visit-reasons` | Kiosk | The same list, for the terminal |
@@ -275,7 +277,7 @@ both are covered by tests.
 
 `status` is repeatable: `?status=requested&status=accepted`.
 
-The literal paths (`visit-reasons`, `summary`, `technicians`) are declared before
+The literal paths (`visit-reasons`, `summary`, `technicians`, `mine`) are declared before
 `/jobs/{id}`, so none of them is ever parsed as a UUID. FastAPI matches in declaration order, which makes that ordering load
 bearing rather than cosmetic — there is a test pinning it.
 
@@ -322,8 +324,9 @@ each may become is declared as a table in the model and enforced by one guard:
 | `delivered` | — |
 | `cancelled` | — |
 
-Milestone 7 implements creation, acceptance, assignment and cancellation.
-Assignment is orthogonal to the lifecycle — it moves no status. Starting work,
+Milestone 8 implements creation, acceptance, starting and cancellation.
+Assignment is orthogonal to the lifecycle — it moves no status of its own,
+but starting requires it. Starting work,
 finishing it and handing the vehicle back arrive with the screens that do them.
 A delivered job cannot be cancelled — that would rewrite history rather than
 withdraw a request.
@@ -384,6 +387,41 @@ rather than two.
 
 `GET /jobs/{id}/assignments` returns every spell, oldest first, closed ones
 included.
+
+### Starting work
+
+`POST /jobs/{id}/start` moves a job from `accepted` to `in_progress` and stamps
+`started_at`. It takes no body: who is doing it is already recorded.
+
+**Being assigned a job is not the same as starting it**, which is why this is a
+separate call from Milestone 7's assign. The gap between `accepted_at`, the
+assignment's `assigned_at` and `started_at` is routinely days, and none of the
+three can be reconstructed from the others.
+
+**A job with nobody on it cannot be started** — `409`. It would be in bits with
+no screen able to say whose it was.
+
+**Who may start is decided per job, not per role.** The assigned technician may
+start their own and gets `403` on anybody else's:
+
+```json
+{ "code": "permission_denied", "message": "J-00042 is not on your bench" }
+```
+
+Advisors and owners are unrestricted — they legitimately press this for a
+technician whose hands are full. Reception cannot, the same split as assignment.
+
+Because the rule depends on *which* job, it lives in the service rather than in
+a route guard: the route cannot know who is on a job without loading it.
+
+### My bench
+
+`GET /jobs/mine` returns the jobs currently assigned to the caller, defaulting
+to the assignable statuses — a car delivered last month is not work to do, and
+the assignment row stays open on a closed job, so without that default the list
+would only ever grow. `?status=` overrides it.
+
+Returns an empty page rather than an error for somebody with no assignments.
 
 ### Filtering by who is on a job
 

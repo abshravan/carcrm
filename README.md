@@ -4,13 +4,14 @@ A management system for a car body workshop: customers check in at a
 self-service kiosk, reception accepts the job, an advisor assigns a technician,
 and the customer follows progress through to delivery.
 
-**Status: Milestone 7 — workshop dashboard and assignment.** The workflow now
-runs from the front door to the bench: a customer walks up to the kiosk, is
-recognised by phone number, picks their vehicle and why it is in, and gets a job
-number. The request appears on reception's dashboard without anyone pressing
-reload; reception takes it in, optionally promising a day; and an advisor gives
-it to a technician from the workshop screen, which shows who is free. The
-technician's own screen — and actually starting the work — is Milestone 8.
+**Status: Milestone 8 — technician portal.** The workflow runs from the front
+door to work starting: a customer walks up to the kiosk, is recognised by phone
+number, picks their vehicle and why it is in, and gets a job number. The request
+appears on reception's dashboard without anyone pressing reload; reception takes
+it in, optionally promising a day; an advisor gives it to a technician from the
+workshop screen, which shows who is free; and the technician sees it on their
+own bench and starts it. Finishing the work and handing the vehicle back is
+Milestone 9.
 
 ---
 
@@ -155,6 +156,7 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 | GET | `/api/v1/jobs` | Any staff | List and search jobs |
 | GET | `/api/v1/jobs/summary` | Any staff | Counts by status, open, overdue and unassigned |
 | GET | `/api/v1/jobs/technicians` | Any staff | Technicians with their current workload |
+| GET | `/api/v1/jobs/mine` | Any staff | The caller's own bench |
 | GET | `/api/v1/jobs/visit-reasons` | Any staff | Selectable reasons |
 | GET | `/api/v1/jobs/by-reference/{ref}` | Any staff | Find by job number |
 | POST | `/api/v1/jobs` | Reception+ | Book a vehicle in |
@@ -164,6 +166,7 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 | GET | `/api/v1/jobs/{id}/assignments` | Any staff | Who has worked on it |
 | POST | `/api/v1/jobs/{id}/assign` | Advisor+ | Put a technician on it |
 | POST | `/api/v1/jobs/{id}/unassign` | Advisor+ | Take the technician off it |
+| POST | `/api/v1/jobs/{id}/start` | Assignee, advisor+ | Start work on it |
 | GET | `/docs` | — | Swagger UI |
 
 "Reception+" is reception, advisor and owner; "Advisor+" is advisor and owner —

@@ -172,6 +172,13 @@ class Job(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # and pretending to an hour would be a promise the workshop cannot keep.
     estimated_completion: Mapped[date | None] = mapped_column(Date, nullable=True)
 
+    # --- Work (Milestone 8) ----------------------------------------------
+    # When a technician actually picked up the job, as distinct from when it
+    # was given to them. The gap between accepted_at, assigned_at and this is
+    # exactly what Milestone 13 needs to answer "where does the time go?" —
+    # and none of the three can be reconstructed from the others.
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     customer: Mapped[Customer] = relationship(lazy="raise")

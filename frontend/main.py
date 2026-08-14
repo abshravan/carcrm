@@ -19,6 +19,7 @@ from frontend.pages import (
     kiosk,
     login,
     reception,
+    technician,
     vehicles,
     workshop,
 )
@@ -39,6 +40,7 @@ def main() -> None:
     jobs.register()
     reception.register()
     workshop.register()
+    technician.register()
 
     logger.info(
         "Starting UI on %s:%s → API %s", settings.host, settings.port, settings.api_base_url

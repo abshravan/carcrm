@@ -163,6 +163,21 @@ Where the invariant is "only one current row", it is enforced by a **partial**
 unique index rather than by the service alone: a handover is a close followed by
 an open, and two concurrent requests would otherwise both succeed.
 
+### Row-level authorisation belongs in the service
+
+Route guards answer "may this *role* call this endpoint". They cannot answer
+"may this *person* act on this *row*", because the route has not loaded the row
+yet — and loading it to decide is the service's job.
+
+So `require_roles(...)` stays on the route for role rules, and anything that
+depends on the record itself is a check inside the service, raising the same
+`PermissionDeniedError` and producing the same `403`. `JobService.start` is the
+first of these: a technician may start the job on their own bench and no other.
+
+The tell is the error message. A role rule can only say "your role does not
+permit this"; a row rule can say "J-00042 is not on your bench", which is the
+sentence the person actually needs.
+
 ## Deferred deliberately
 
 Not built yet, and why: Celery (Milestone 11 — nothing to queue), object storage

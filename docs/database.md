@@ -5,7 +5,7 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Seven tables, through revision `0008_job_assignments`.
+Seven tables, through revision `0009_job_started`.
 
 ### `users` — staff accounts
 
@@ -142,6 +142,7 @@ that gives a visit a lasting identity.
 | `accepted_at` | `timestamptz` | When reception took it in; null until then |
 | `accepted_by_user_id` | `uuid` | FK → `users.id`, **SET NULL**; who took it in |
 | `estimated_completion` | `date` | The day promised to the customer; nullable |
+| `started_at` | `timestamptz` | When a technician picked it up; null until then |
 | `cancellation_reason` | `text` | Why it was withdrawn |
 
 **Why a sequence.** Job numbers are spoken between staff, so a job needs a
@@ -178,6 +179,13 @@ appears.
 the job twice it can no longer answer "when did we take this in?". Same for
 `accepted_by_user_id` against `created_by_user_id` — the person who typed the
 booking in is often not the person answerable for it.
+
+**Three timestamps, not one.** `accepted_at` (reception took the vehicle in),
+the assignment's `assigned_at` (an advisor gave it to somebody) and `started_at`
+(a technician picked it up) are routinely days apart, and none can be
+reconstructed from the others. A job accepted Monday, assigned Tuesday and
+started Thursday has three different answers to "when did this begin?" —
+Milestone 13 asks where the time goes, so each is recorded as it happens.
 
 **Why `estimated_completion` is a `date`.** The answer to "when will it be
 ready?" is a day. Storing a timestamp would invite the UI to show an hour, and

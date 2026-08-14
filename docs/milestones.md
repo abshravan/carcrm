@@ -13,7 +13,7 @@ before the milestone that needs it.
 | 5 | Job creation | ✅ Complete |
 | 6 | Reception dashboard | ✅ Complete |
 | 7 | Workshop dashboard and assignment | ✅ Complete |
-| 8 | Technician portal | ⬜ Not started |
+| 8 | Technician portal | ✅ Complete |
 | 9 | Status updates | ⬜ Not started |
 | 10 | Customer tracking portal | ⬜ Not started |
 | 11 | Notifications | ⬜ Not started |
@@ -512,6 +512,73 @@ a way to pick it up.
 - `GET /jobs/technicians` is readable by any signed-in user, like the summary.
 - The assignment history has no screen of its own; the endpoint exists and
   Milestone 9's timeline is where it belongs.
+- The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
+  still open.
+
+## Milestone 8 — Technician portal
+
+**Delivered**
+
+- `jobs.started_at`, revision `0009_job_started`
+- `POST /jobs/{id}/start` — the `accepted → in_progress` transition
+- `GET /jobs/mine` — the caller's own bench
+- `/my-work`: one technician's jobs, and nothing else
+- 551 tests, 4 skipped
+
+**Design decisions**
+
+*Starting is a separate act from being assigned.* Milestone 7 put a name on the
+job; this one records that somebody picked up a spanner. Collapsing the two
+would tell a customer work had begun because an advisor tidied the board on
+Friday afternoon.
+
+*`started_at` is a third timestamp, not a substitute for the other two.*
+`accepted_at`, the assignment's `assigned_at` and `started_at` are routinely
+days apart — accepted Monday, given to Sam Tuesday, started Thursday — and none
+can be reconstructed from the others. Milestone 13 asks where the time goes.
+
+*A job cannot be started with nobody on it.* It would be in bits with no screen
+able to attribute it, and the workshop dashboard would show it as waiting to be
+given out while it was already stripped.
+
+*"May this person start this job?" is checked in the service, not on the route.*
+It depends on who is on the job, which the route cannot know without loading it.
+A technician may start their own and nobody else's; advisors and owners are
+unrestricted because they legitimately press it on a technician's behalf —
+somebody with their hands full of filler is not going to stop and find a tablet.
+Reception is excluded, the same split as assignment: the counter and the benches
+are different responsibilities.
+
+*`GET /jobs/mine` defaults to work still to be done.* The assignment row stays
+open on a closed job — nobody unassigns a car that has been driven away — so
+without a status filter a technician's list would only ever grow.
+
+*The portal is technicians only, unlike every other screen so far.* It is one
+person's bench. An advisor or owner has no assignments, so offering it to them
+would be an empty screen with a misleading name; they have the workshop
+dashboard, which shows everybody's.
+
+*Bigger type, fewer controls, no search.* This screen answers one question —
+what am I meant to be doing — on a wall-mounted tablet, in a bright workshop,
+sometimes with gloves on. The plate is the largest thing on the card because it
+is what identifies the car in front of you. Started work sorts to the top, and
+a promised day that has passed is called out as OVERDUE rather than left as a
+date to work out.
+
+**Deliberately excluded**
+
+Finishing work and handing the vehicle back (Milestone 9), progress notes and a
+status timeline (9), customer-facing tracking (10), live push (11). A started
+job stays `in_progress` until Milestone 9 gives somebody a way to finish it.
+
+**Known gaps**
+
+- No way to pause or hand back a job from the portal. A technician who has to
+  stop tells the advisor, who unassigns it — one more step than it should be.
+- No time tracking beyond `started_at`. "How long did this take?" needs the
+  completion timestamp, which arrives with Milestone 9.
+- A job left `in_progress` when its technician is taken off shows on the
+  workshop queue as unassigned, which is correct but unexplained on screen.
 - The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
   still open.
 

@@ -25,6 +25,7 @@ import pytest
 from frontend import session
 from frontend.pages import home
 from frontend.pages.reception import DASHBOARD_ROLES
+from frontend.pages.technician import TECHNICIAN_ROLES
 from frontend.pages.workshop import WORKSHOP_ROLES
 
 
@@ -167,11 +168,26 @@ class TestScreenRoles:
         assert set(WORKSHOP_ROLES) == {"advisor", "owner"}
         assert "reception" not in WORKSHOP_ROLES
 
+    def test_my_work_is_technicians_only(self) -> None:
+        """The page is one person's bench.
+
+        An owner or advisor has no assignments, so offering it to them would be
+        an empty screen with a misleading name. They get the workshop dashboard,
+        which shows everybody's.
+        """
+        assert set(TECHNICIAN_ROLES) == {"technician"}
+
+    def test_no_role_is_offered_two_screens_written_for_someone_else(self) -> None:
+        """Each screen speaks to one job. Technicians get exactly one of them."""
+        assert "technician" not in set(DASHBOARD_ROLES) | set(WORKSHOP_ROLES)
+        assert not set(TECHNICIAN_ROLES) & (set(DASHBOARD_ROLES) | set(WORKSHOP_ROLES))
+
     @pytest.mark.parametrize(
         "statement",
         [
             "from frontend.pages.reception import DASHBOARD_ROLES",
             "from frontend.pages.workshop import WORKSHOP_ROLES",
+            "from frontend.pages.technician import TECHNICIAN_ROLES, TECHNICIAN_ROUTE",
         ],
     )
     def test_home_imports_each_role_list_rather_than_restating_it(self, statement: str) -> None:

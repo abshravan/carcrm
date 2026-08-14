@@ -759,6 +759,92 @@ the line when two advisors act at the same instant.
 | `/jobs/technicians` is not shadowed by `/jobs/{id}` | `test_technicians_is_not_shadowed_by_the_id_route` |
 | The workshop is advisors and owners | `test_the_workshop_is_advisors_and_owners` |
 
+---
+
+# Milestone 8 — Technician portal
+
+## Setup
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 297 | `alembic heads` | One head (`0009_job_started`) | ✅ |
+| 298 | `upgrade` → `downgrade base` → `upgrade` | 9 / 9 / 9 revisions | ✅ |
+| 299 | `alembic revision --autogenerate` | No drift | ✅ |
+| 300 | `jobs.started_at` after upgrade | Present and nullable | ✅ |
+
+## My bench
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 301 | `GET /jobs/mine` as Sam | Only Sam's assigned job | ✅ |
+| 302 | Same as Alex | Only Alex's | ✅ |
+| 303 | Same as an advisor | Empty — they hold no assignments | ✅ |
+| 304 | `?status=accepted` after starting | `0` | ✅ |
+| 305 | `?status=in_progress` after starting | `1` | ✅ |
+| 306 | Without a token | `401` | ✅ |
+| 307 | Route order | `/jobs/mine` is not parsed as `/jobs/{id}` | ✅ |
+
+## Starting work
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 308 | Sam starts his own job | `200`, status `in_progress` | ✅ |
+| 309 | `started_at` and `accepted_at` | Both set, and distinct | ✅ |
+| 310 | Sam starts Alex's job | `403` "J-00002 is not on your bench" | ✅ |
+| 311 | Alex's job after that refusal | Still `accepted`, untouched | ✅ |
+| 312 | Sam starts his job twice | `409` "already in progress" | ✅ |
+| 313 | Start a job with nobody on it | `409` "Nobody is on J-00003 yet" | ✅ |
+| 314 | Reception starts a job | `403` — the counter is not the bench | ✅ |
+| 315 | An advisor starts a technician's job | `200` — on their behalf | ✅ |
+| 316 | Without a token | `401` | ✅ |
+| 317 | Workshop summary afterwards | `in_progress` count follows the technician's action | ✅ |
+
+## Technician UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 318 | Sign in as a technician | Offered "My work"; not Reception or Workshop | ✅ |
+| 319 | Open `/my-work` | "Sam Panel's bench (1)" | ✅ |
+| 320 | The card | Plate largest, make and model, reason, the customer's own words | ✅ |
+| 321 | A promised day already passed | OVERDUE badge | ✅ |
+| 322 | Somebody else's job | Not shown at all | ✅ |
+| 323 | Press Start work | Toast; badge becomes "In progress"; border turns purple | ✅ |
+| 324 | The button afterwards | Gone, replaced by "Under way" — a state, not a control | ✅ |
+| 325 | Sign in as the other technician | Their own job only, still startable | ✅ |
+| 326 | Advisor: `/my-work` | Not offered; typing the URL redirects home | ✅ |
+| 327 | Reception: `/my-work` | Not offered; typing the URL redirects home | ✅ |
+| 328 | Advisor's workshop screen afterwards | Shows the job as In progress on the benches | ✅ |
+| 329 | 768 px viewport | Card rewraps; button stays touch-sized | ✅ |
+| 330 | Browser console | No JavaScript errors | ✅ |
+
+## Milestone 8 edge and failure cases covered by automated tests
+
+| Case | Test |
+|---|---|
+| Starting moves the job into progress | `test_starting_moves_the_job_into_progress` |
+| Three timestamps, all distinct | `test_started_at_is_distinct_from_accepted_at` |
+| Starting does not change who is on it | `test_the_technician_stays_on_the_job` |
+| An unassigned job cannot be started | `test_an_unassigned_job_cannot_be_started` |
+| A requested job cannot be started | `test_a_requested_job_cannot_be_started` |
+| A cancelled job cannot be started | `test_a_cancelled_job_cannot_be_started` |
+| Starting twice is refused | `test_starting_twice_is_rejected` |
+| A technician cannot start somebody else's | `test_a_technician_cannot_start_somebody_elses_job` |
+| A refused start leaves the job untouched | `test_the_job_is_untouched_by_a_refused_start` |
+| An advisor may start on a technician's behalf | `test_an_advisor_may_start_on_a_technicians_behalf` |
+| An owner may start | `test_an_owner_may_start` |
+| Reassignment moves who may act | `test_a_technician_can_start_after_being_handed_the_job` |
+| Reception may not start | `test_reception_may_not_start` |
+| Only my jobs are on my bench | `test_only_my_jobs_are_returned` |
+| A started job is still on the bench | `test_a_started_job_is_still_on_the_bench` |
+| A cancelled job leaves the bench | `test_a_cancelled_job_leaves_the_bench` |
+| Being taken off clears the bench | `test_being_taken_off_clears_the_bench` |
+| A past job does not come back | `test_a_past_job_does_not_come_back` |
+| No assignments means an empty bench | `test_somebody_with_no_assignments_gets_an_empty_bench` |
+| `/jobs/mine` is not shadowed by `/jobs/{id}` | `test_mine_is_not_shadowed_by_the_id_route` |
+| The workshop dashboard follows the technician | `test_the_workshop_sees_the_job_move` |
+| The portal is technicians only | `test_my_work_is_technicians_only` |
+| No role gets two screens written for someone else | `test_no_role_is_offered_two_screens_written_for_someone_else` |
+
 ## Not verified in this environment
 
 `docker compose up` was not executed — no Docker daemon was available in the
