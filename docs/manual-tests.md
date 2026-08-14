@@ -955,6 +955,122 @@ the line when two advisors act at the same instant.
 | The timeline is readable by any staff | `test_the_timeline_is_readable_by_any_staff` |
 | The summary counts work awaiting collection | `test_the_summary_counts_work_awaiting_collection` |
 
+---
+
+# Milestone 10 — Customer tracking portal
+
+## Setup
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 372 | `alembic heads` | One head (`0011_job_tracking`) | ✅ |
+| 373 | `upgrade` → `downgrade base` → `upgrade` | 11 / 11 / 11 revisions | ✅ |
+| 374 | `alembic revision --autogenerate` | No drift | ✅ |
+| 375 | `jobs.tracking_token_hash` | Present, nullable, unique **constraint** matching the model | ✅ |
+| 376 | The public route in the OpenAPI schema | Declares no security scheme | ✅ |
+
+## Issuing a link
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 377 | `POST /jobs` | `201` carrying `tracking_token` | ✅ |
+| 378 | Token length | 43 characters (32 random bytes, URL-safe) | ✅ |
+| 379 | The stored column | A 64-character digest, **not** the token | ✅ |
+| 380 | `SELECT … WHERE tracking_token_hash = <plaintext>` | No rows — the plaintext is nowhere | ✅ |
+| 381 | `GET /jobs/{id}` and the list | Never contain the token or its digest | ✅ |
+| 382 | `POST /jobs/{id}/tracking-link` | `200` with a different token | ✅ |
+| 383 | The previous link afterwards | `404` — re-issuing invalidates it | ✅ |
+| 384 | A technician issuing | `403` | ✅ |
+| 385 | Anonymous issuing | `401` | ✅ |
+| 386 | Unknown job | `404` | ✅ |
+
+## Following a link
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 387 | `GET /track/{token}` with no credentials | `200` | ✅ |
+| 388 | The payload | Exactly ten fields, all customer-safe | ✅ |
+| 389 | Searched for the receptionist's name | Absent | ✅ |
+| 390 | Searched for the customer's phone, both formats | Absent | ✅ |
+| 391 | Searched for the job and customer UUIDs | Absent | ✅ |
+| 392 | Searched for the token itself | Not echoed back | ✅ |
+| 393 | Searched for the technician's note | Absent | ✅ |
+| 394 | A job id used as a token | `404` | ✅ |
+| 395 | An invented token | `404`, same message as a stale one | ✅ |
+| 396 | Four characters of rubbish | `422` — rejected before touching the database | ✅ |
+| 397 | 70 requests for different tokens | `429` appears; keyed by caller, not token | ✅ |
+
+## The customer sees progress
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 398 | Walk the job through accept → assign → start → ready | Label follows: Booked in, Accepted by the workshop, Being worked on, Ready to collect | ✅ |
+| 399 | The promised day | Shown once reception sets one | ✅ |
+| 400 | Wording | Customer vocabulary — never "Awaiting reception" | ✅ |
+
+## Kiosk
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 401 | Complete a walk-up booking | Job number, then "Follow your repair" | ✅ |
+| 402 | The QR code | Rendered inline; no external request | ✅ |
+| 403 | The raw token | Never printed on screen | ✅ |
+| 404 | The Finish button | Still present below the QR (see the bug below) | ✅ |
+
+## The customer's page
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 405 | Open the link at 420 px, signed out | Renders; no sign-in prompt | ✅ |
+| 406 | Reading order | The status answers first, above the vehicle | ✅ |
+| 407 | Contents | Plate, make and model, reason, promised day, stages | ✅ |
+| 408 | Staff names and notes | Absent | ✅ |
+| 409 | Staff navigation | Absent — this page shares no chrome with the internal tool | ✅ |
+| 410 | A dead link | "This link did not work", without saying why | ✅ |
+
+## Reception issuing a replacement
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 411 | Open the tracking dialog on a job | Warns that issuing stops the previous link working | ✅ |
+| 412 | Before pressing | No QR shown — nothing has been issued yet | ✅ |
+| 413 | Press "Issue link" | A QR appears with the URL beneath it | ✅ |
+| 414 | The button afterwards | Becomes "Issue another" | ✅ |
+| 415 | The URL on screen | Actually resolves to that job | ✅ |
+| 416 | The link issued earlier | Now `404` | ✅ |
+| 417 | Browser console | No JavaScript errors | ✅ |
+
+## Milestone 10 edge and failure cases covered by automated tests
+
+| Case | Test |
+|---|---|
+| Tokens are long and unpredictable | `test_tokens_are_long_and_unpredictable` |
+| No prefix advertises what the string is | `test_no_prefix_advertises_what_the_string_is` |
+| Hashing is stable and token-specific | `test_hashing_is_stable_and_token_specific` |
+| Matching accepts only the real token | `test_matching_accepts_only_the_real_token` |
+| The digest fits the column | `test_the_digest_fits_the_column` |
+| Minting stores only the digest | `test_minting_stores_only_the_digest` |
+| The token finds its job | `test_the_token_finds_its_job` |
+| Re-issuing invalidates the previous link | `test_re_issuing_invalidates_the_previous_link` |
+| Two jobs get different tokens | `test_two_jobs_get_different_tokens` |
+| The payload carries exactly these fields | `test_the_payload_carries_exactly_these_fields` |
+| Nothing about staff or the customer leaks | `test_nothing_about_staff_or_the_customer_leaks` |
+| A cancellation reason is not published | `test_a_cancellation_reason_is_not_published` |
+| The status is in the customer's words | `test_the_status_is_in_the_customers_words` |
+| The timeline has stages and dates only | `test_the_timeline_has_stages_and_dates_only` |
+| A made-up token and a stale one look the same | `test_a_made_up_token_and_a_stale_one_look_the_same` |
+| A job id is not a tracking token | `test_a_job_id_is_not_a_tracking_token` |
+| Sweeping the keyspace is rate limited | `test_sweeping_the_keyspace_is_rate_limited` |
+| Booking a vehicle in returns a link | `test_booking_a_vehicle_in_returns_a_link` |
+| Fetching a job never returns the token | `test_fetching_a_job_never_returns_the_token` |
+| A technician cannot issue one | `test_a_technician_cannot_issue_one` |
+| The page follows the workshop | `test_the_page_follows_the_workshop` |
+| The link keeps working after collection | `test_the_link_keeps_working_after_collection` |
+| The QR payload decodes to actual SVG | `test_the_payload_decodes_to_actual_svg` |
+| Different URLs make different codes | `test_different_urls_make_different_codes` |
+| Nothing external is fetched to draw it | `test_nothing_external_is_fetched` |
+| The tracking URL is built from the public base | `test_the_url_is_the_public_base_plus_the_token` |
+
 ## Not verified in this environment
 
 `docker compose up` was not executed — no Docker daemon was available in the

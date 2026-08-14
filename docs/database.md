@@ -5,7 +5,7 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Eight tables, through revision `0010_job_status_events`.
+Eight tables, through revision `0011_job_tracking`.
 
 ### `users` — staff accounts
 
@@ -146,6 +146,7 @@ that gives a visit a lasting identity.
 | `ready_at` | `timestamptz` | When the work was finished |
 | `delivered_at` | `timestamptz` | When the customer took it away |
 | `cancellation_reason` | `text` | Why it was withdrawn |
+| `tracking_token_hash` | `varchar(64)` | **Unique.** SHA-256 of the customer's tracking token |
 
 **Why a sequence.** Job numbers are spoken between staff, so a job needs a
 short identity alongside its UUID. `job_reference_seq` is the only way to hand
@@ -157,6 +158,18 @@ SQLite has no sequences, so the unit-test path falls back to `MAX + 1`. That
 fallback is racy and exists only so the suite runs without a database server;
 production always takes the sequence branch, and the unique constraint is what
 makes the difference safe to reason about.
+
+**Only the digest of the tracking token is stored**, for the same reason as
+kiosk device tokens and passwords: a leaked table should yield no working
+credential. The consequence shapes the feature — the plaintext exists once, in
+the response that minted it, so re-issuing a link is the only way to "recover"
+one and it stops the previous link working.
+
+Unique rather than merely indexed. The token is the *only* credential on the
+tracking page, so two jobs sharing one would be two customers looking at each
+other's vehicle. Nullable, because jobs that predate the feature have no link
+until somebody asks for one; the migration deliberately backfills nothing, since
+a token whose plaintext was discarded is a link nobody can follow.
 
 **Why SET NULL on the author.** Staff leave. A departed receptionist must not
 block deleting their account, and must not take the job history with them —

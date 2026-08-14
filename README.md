@@ -4,15 +4,15 @@ A management system for a car body workshop: customers check in at a
 self-service kiosk, reception accepts the job, an advisor assigns a technician,
 and the customer follows progress through to delivery.
 
-**Status: Milestone 9 — status updates.** The core workflow now runs end to
-end. A customer walks up to the kiosk, is recognised by phone number, picks
-their vehicle and why it is in, and gets a job number. The request appears on
-reception's dashboard without anyone pressing reload; reception takes it in,
-optionally promising a day; an advisor gives it to a technician from the
-workshop screen, which shows who is free; the technician sees it on their own
-bench, starts it and marks it finished; and reception hands the keys back. Every
-step is recorded, so any job can show exactly what happened to it and when.
-Showing that history to the customer is Milestone 10.
+**Status: Milestone 10 — customer tracking.** The whole workflow runs, and the
+customer can now watch it. They walk up to the kiosk, are recognised by phone
+number, pick their vehicle and why it is in, get a job number — and a QR code
+they scan on the way out. The request appears on reception's dashboard without
+anyone pressing reload; reception takes it in, optionally promising a day; an
+advisor gives it to a technician from the workshop screen; the technician starts
+it and marks it finished; reception hands the keys back. At every step the
+customer can open their link, with no sign-in, and see where their car has got
+to. Telling them without being asked — by SMS or email — is Milestone 11.
 
 ---
 
@@ -29,6 +29,7 @@ Showing that history to the customer is Milestone 10.
 | Auth | JWT (PyJWT) + Argon2id (argon2-cffi) |
 | Phone numbers | libphonenumber (`phonenumbers`) |
 | Plates | Canonical normalisation, region-aware display |
+| QR codes | segno (pure Python, generated in-process) |
 | Tests | pytest |
 | Containers | Docker Compose |
 
@@ -91,6 +92,21 @@ The token is printed **once**. Set it on the tablet as `CARCRM_UI_KIOSK_TOKEN`
 and open `/kiosk`. Without the token that page explains what is missing rather
 than failing. Revoke a lost tablet from `POST /api/v1/kiosk/devices/{id}/revoke`
 — it stops working on its next request.
+
+### Customer tracking links
+
+Booking a vehicle in mints a link the customer follows with no sign-in. At the
+kiosk it is shown as a QR code on the confirmation screen; at the counter,
+reception issues one from the job row.
+
+Set `CARCRM_UI_PUBLIC_BASE_URL` to the address a customer's phone can reach —
+not the internal one the kiosk uses, or the QR codes will work on the workshop
+wifi and nowhere else.
+
+Only the digest of a token is stored, like a password or a kiosk token. So an
+existing link **cannot be looked up**: asking for it issues a new one and stops
+the old one working. That is the trade for a URL that needs no password, and the
+re-issue dialog says so before the button is pressed.
 
 ---
 
@@ -167,6 +183,8 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 | GET | `/api/v1/jobs/{id}/assignments` | Any staff | Who has worked on it |
 | POST | `/api/v1/jobs/{id}/assign` | Advisor+ | Put a technician on it |
 | POST | `/api/v1/jobs/{id}/unassign` | Advisor+ | Take the technician off it |
+| POST | `/api/v1/jobs/{id}/tracking-link` | Reception+ | Issue a customer tracking link |
+| GET | `/api/v1/track/{token}` | **None** | The customer follows their own job |
 | POST | `/api/v1/jobs/{id}/start` | Assignee, advisor+ | Start work on it |
 | POST | `/api/v1/jobs/{id}/ready` | Assignee, advisor+ | Mark the work finished |
 | POST | `/api/v1/jobs/{id}/deliver` | Reception+ | Hand the vehicle back |

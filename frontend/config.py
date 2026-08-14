@@ -35,6 +35,16 @@ class FrontendSettings(BaseSettings):
         ),
     )
 
+    public_base_url: str = Field(
+        default="http://localhost:8080",
+        description=(
+            "Where customers reach this UI from outside. Used to build tracking "
+            "links, so it must be the address a customer's phone can open — not "
+            "the internal one the kiosk uses. Wrong here means QR codes that "
+            "work on the workshop wifi and nowhere else."
+        ),
+    )
+
     kiosk_token: SecretStr | None = Field(
         default=None,
         description=(
@@ -43,6 +53,12 @@ class FrontendSettings(BaseSettings):
             "/kiosk page explains itself rather than failing when it is absent."
         ),
     )
+
+    @field_validator("public_base_url")
+    @classmethod
+    def _strip_trailing_slash(cls, value: str) -> str:
+        """Normalise the base URL so joining never doubles a slash."""
+        return value.rstrip("/")
 
     @field_validator("storage_secret")
     @classmethod

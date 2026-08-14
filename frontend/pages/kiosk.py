@@ -24,6 +24,7 @@ from typing import Any
 from nicegui import ui
 
 from frontend.api_client import ApiClient, ApiError
+from frontend.components.tracking_link import render_tracking_qr
 from frontend.config import get_frontend_settings
 from frontend.theme import apply_theme
 
@@ -415,6 +416,27 @@ class KioskScreen:
 
             ui.timer(0.1, load, once=True)
 
+    @staticmethod
+    def _render_tracking(job: dict[str, Any]) -> None:
+        """Offer the customer a way to follow the job from their phone.
+
+        The one moment the token can be handed over without an SMS: they are
+        standing in front of the screen. A QR because nobody is going to type
+        forty characters, and the token is only ever shown here — it cannot be
+        fetched again, so a customer who does not photograph it now asks
+        reception for a new link later.
+        """
+        token = job.get("tracking_token")
+        if not token:
+            return
+
+        ui.separator().classes("my-6")
+        ui.label("Follow your repair").classes("text-lg text-center font-semibold")
+        ui.label("Scan this with your phone to see how your vehicle is getting on.").classes(
+            "text-base text-center opacity-70 mb-4"
+        )
+        render_tracking_qr(token, scale=5, show_url=False)
+
     def _render_done(self) -> None:
         """Confirm, and hand over to a human."""
         vehicle = self._chosen_vehicle or {}
@@ -437,6 +459,7 @@ class KioskScreen:
                 ui.label(self._job["visit_reason_label"]).classes(
                     "text-lg text-center mt-2 opacity-70"
                 )
+                self._render_tracking(self._job)
             ui.label("Please take a seat — someone will be with you shortly.").classes(
                 "text-xl text-center mt-6 opacity-80"
             )

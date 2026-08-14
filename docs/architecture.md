@@ -194,6 +194,31 @@ the fallback is a test that reads the source, which is what pins this one:
 Blunt, and it will need updating if the service is ever split. That is the point
 — it fails loudly at the moment somebody changes the shape of the guarantee.
 
+### One unauthenticated route, kept where it can be seen
+
+`GET /track/{token}` is the only route that returns customer data without a
+sign-in, and it lives in `routers/tracking.py` rather than beside the staff job
+endpoints. A route with no guard should be conspicuous; buried among guarded
+ones it reads as an oversight, and the next person to add an endpoint there
+inherits the wrong default.
+
+Its response is a separate Pydantic model, not a filtered `JobRead`. That is the
+load-bearing part: adding a field to the staff model cannot publish it, because
+the public model would have to be edited too — and a test asserts on its entire
+field set, so the edit fails rather than shipping.
+
+### Credentials in URLs are stored as digests, like every other credential
+
+Passwords, kiosk device tokens and customer tracking tokens all follow the same
+rule: store the digest, never the secret. Argon2 for the password, because it is
+low-entropy and human-chosen; SHA-256 for the two random 256-bit tokens, because
+a slow hash buys nothing against something that cannot be guessed and would be
+paid on every request.
+
+The cost is uniform and worth stating: no secret in this system can be shown to
+its owner twice. "Resend the link" is always "issue a new one", and the UI has
+to say so before the button is pressed.
+
 ## Deferred deliberately
 
 Not built yet, and why: Celery (Milestone 11 — nothing to queue), object storage

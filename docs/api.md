@@ -269,6 +269,7 @@ both are covered by tests.
 | GET | `/jobs/{id}/assignments` | Any staff | Who has worked on it, oldest first |
 | POST | `/jobs/{id}/assign` | Advisor+ | Put a technician on it |
 | POST | `/jobs/{id}/unassign` | Advisor+ | Take the technician off it |
+| POST | `/jobs/{id}/tracking-link` | Reception+ | Issue a customer tracking link |
 | POST | `/jobs/{id}/start` | Assignee, advisor+ | Start work on it |
 | POST | `/jobs/{id}/ready` | Assignee, advisor+ | Mark the work finished |
 | POST | `/jobs/{id}/deliver` | Reception+ | Hand the vehicle back |
@@ -506,6 +507,83 @@ queue.
 
 Readable by any signed-in member of staff. The counts are not sensitive, and the
 workshop and owner dashboards both want them.
+
+## Endpoints — customer tracking
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/track/{token}` | **None** | Follow a job with a tracking link |
+
+The only unauthenticated route that returns anything about a customer. It lives
+in its own router so that absence is conspicuous rather than buried among
+guarded ones.
+
+### The link is the credential
+
+A customer has no account and never will — a workshop cannot ask people to
+register to find out whether their car is ready. So the token in the URL carries
+the authority: 32 random bytes, URL-safe, stored as a SHA-256 digest exactly
+like a kiosk device token.
+
+Three things stand in for a login:
+
+* guessing a 256-bit token is not a strategy;
+* the response is a purpose-built model carrying no staff names, notes or
+  identifiers, so a leaked link exposes one vehicle's progress and nothing else;
+* the route is rate limited **by caller**, not by token — limiting per token
+  would bound how often one customer may refresh while leaving a sweep across
+  many tokens unlimited, which is exactly backwards.
+
+A wrong token and an invented one both return `404` with the same message. The
+page must not be usable to test whether a link ever existed.
+
+### Issuing a link
+
+Booking a vehicle in returns one, at the counter (`POST /jobs`) or the terminal
+(`POST /kiosk/jobs`). Both respond with `JobCreated`, which is `JobRead` plus:
+
+```json
+{ "tracking_token": "…" }
+```
+
+That is the only response in the API that carries it. Only the digest is stored,
+so it cannot be fetched again — `GET /jobs/{id}` and the list never include it.
+
+`POST /jobs/{id}/tracking-link` issues a **replacement** and returns
+`{"token": "…"}`. There is no "read back the existing link" endpoint because
+there is no existing link to read: re-issuing stops the previous one working.
+Use it when a customer has lost theirs.
+
+### What the customer sees
+
+```json
+{
+  "reference": "J-00042",
+  "status": "ready",
+  "status_label": "Ready to collect",
+  "status_detail": "The work is finished. Your vehicle is ready to collect.",
+  "visit_reason_label": "Dent or scratch",
+  "registration": "AB12 CDE",
+  "vehicle_description": "Ford Focus",
+  "estimated_completion": "2026-08-17",
+  "is_finished": false,
+  "timeline": [{ "status": "requested", "label": "Booked in", "occurred_at": "…" }]
+}
+```
+
+The labels are the customer's vocabulary, not the workshop's — "Awaiting
+reception" is what an internal queue is called, and no answer at all to somebody
+asking about their car.
+
+**Timeline entries carry the stage and the date, and nothing else.** Notes are
+withheld: "blended into the wing" is fine, and there is no way to tell it apart
+from something never meant to leave the workshop. Showing customer-safe updates
+needs notes *marked* as customer safe, which is a feature in its own right.
+
+Everything absent here is absent by decision — no staff names, no internal
+notes, no cancellation reason, no phone number, no identifiers reaching another
+record. A test asserts on the whole field set so a field added later fails
+rather than publishing itself.
 
 ## Conventions
 

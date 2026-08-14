@@ -73,6 +73,11 @@ class JobRepository(BaseRepository[Job]):
         )
         return (await self._session.scalars(stmt)).first()
 
+    async def get_by_tracking_hash(self, token_hash: str) -> Job | None:
+        """Return the job whose tracking token has this digest, or ``None``."""
+        stmt = self._with_relations(select(Job).where(Job.tracking_token_hash == token_hash))
+        return (await self._session.scalars(stmt)).first()
+
     async def get_by_reference(self, reference: str) -> Job | None:
         """Return the job with this reference, or ``None``."""
         stmt = self._with_relations(select(Job).where(Job.reference == reference.upper()))

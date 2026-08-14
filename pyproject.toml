@@ -16,6 +16,10 @@ dependencies = [
     "pyjwt>=2.10,<3.0",
     "argon2-cffi>=23.1,<26.0",
     "phonenumbers>=8.13,<10.0",
+    # Pure Python, no dependencies of its own. Earns its place because a
+    # tracking link is useless at a kiosk if the customer has to copy forty
+    # characters off a screen by hand.
+    "segno>=1.6,<2.0",
 ]
 
 [project.optional-dependencies]
@@ -54,7 +58,11 @@ select = ["E", "F", "I", "N", "UP", "B", "ANN", "D"]
 ignore = ["D203", "D213", "D107", "D413", "ANN401"]
 
 [tool.ruff.lint.per-file-ignores]
+# Test names and docstrings carry the intent; a mandated one-liner above each
+# would only restate the name. Applies to both suites — frontend/tests was
+# missed when it was added in Milestone 6.
 "backend/tests/*" = ["D", "ANN"]
+"frontend/tests/*" = ["D", "ANN"]
 "backend/database/migrations/*" = ["D", "ANN", "E501"]
 
 [tool.mypy]

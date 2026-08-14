@@ -19,6 +19,7 @@ from nicegui import ui
 
 from frontend.api_client import ApiError
 from frontend.components.layout import page_shell
+from frontend.components.tracking_link import render_tracking_qr
 from frontend.config import get_frontend_settings
 from frontend.session import authed_client, current_user, require_login
 from frontend.theme import CARD_CLASSES, TOUCH_BUTTON_CLASSES
@@ -211,6 +212,10 @@ class JobScreen:
                 ui.button(
                     icon="history", on_click=lambda j=job: self._open_timeline_dialog(j)
                 ).props("flat round").tooltip("What has happened to this job")
+                if self._may_edit:
+                    ui.button(
+                        icon="qr_code_2", on_click=lambda j=job: self._open_tracking_dialog(j)
+                    ).props("flat round").tooltip("Issue a tracking link for the customer")
                 if self._may_edit and job["status"] not in {"cancelled", "delivered"}:
                     ui.button(
                         icon="cancel", on_click=lambda j=job: self._open_cancel_dialog(j)
@@ -250,6 +255,52 @@ class JobScreen:
         await self.reload()
 
     # --- Dialogs ---------------------------------------------------------
+
+    def _open_tracking_dialog(self, job: dict[str, Any]) -> None:
+        """Issue a fresh tracking link and show it as a QR the customer can scan.
+
+        Issuing rather than displaying, because only the digest is stored and
+        the plaintext genuinely does not exist here. The dialog says so before
+        the button is pressed — a receptionist who thinks they are looking up an
+        existing link would otherwise break the one the customer already has.
+        """
+        with ui.dialog() as dialog, ui.card().classes("w-full max-w-md p-6"):
+            ui.label(f"Tracking link for {job['reference']}").classes("text-xl font-bold")
+            ui.label(
+                f"{job['vehicle']['registration_display']} · {job['customer']['full_name']}"
+            ).classes("text-base opacity-70 mb-4")
+
+            body = ui.column().classes("w-full items-center gap-2")
+            with body:
+                ui.label(
+                    "Issuing a link stops any previous one working — we only "
+                    "store a fingerprint of it, never the link itself."
+                ).classes("text-sm opacity-70 text-center")
+
+            async def issue() -> None:
+                """Mint a link and replace the dialog body with its QR code."""
+                try:
+                    result = await authed_client().post(f"/jobs/{job['id']}/tracking-link")
+                except ApiError as exc:
+                    ui.notify(str(exc), type="negative")
+                    return
+                body.clear()
+                with body:
+                    render_tracking_qr(result["token"])
+                    ui.label("Show this to the customer to scan.").classes(
+                        "text-sm opacity-70 text-center mt-2"
+                    )
+                issue_button.set_text("Issue another")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-6"):
+                ui.button("Close", on_click=dialog.close).classes(TOUCH_BUTTON_CLASSES).props(
+                    "flat"
+                )
+                issue_button = ui.button("Issue link", icon="qr_code_2", on_click=issue).classes(
+                    TOUCH_BUTTON_CLASSES
+                )
+
+        dialog.open()
 
     def _open_timeline_dialog(self, job: dict[str, Any]) -> None:
         """Show everything that has happened to a job, oldest first."""

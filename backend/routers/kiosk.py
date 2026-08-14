@@ -19,7 +19,7 @@ from fastapi import APIRouter, Query, Response, status
 from backend.api.deps import CurrentKiosk, KioskServiceDep, OwnerOnly, SettingsDep
 from backend.schemas.common import ErrorResponse, Page, PageMeta
 from backend.schemas.customer import CustomerRead
-from backend.schemas.job import JobRead, KioskJobCreate, VisitReasonOption
+from backend.schemas.job import JobCreated, KioskJobCreate, VisitReasonOption
 from backend.schemas.kiosk import (
     KioskCustomerCreate,
     KioskDeviceCreate,
@@ -229,7 +229,7 @@ async def kiosk_visit_reasons(
 
 @router.post(
     "/jobs",
-    response_model=JobRead,
+    response_model=JobCreated,
     status_code=status.HTTP_201_CREATED,
     summary="Request a job at the terminal",
     description=(
@@ -243,7 +243,7 @@ async def kiosk_request_job(
     device: CurrentKiosk,  # noqa: ARG001 - presence is the authorisation
     service: KioskServiceDep,
     settings: SettingsDep,
-) -> JobRead:
+) -> JobCreated:
     """Create a job request from the kiosk."""
-    job = await service.request_job(payload)
-    return JobRead.from_model(job, region=settings.default_region)
+    job, token = await service.request_job(payload)
+    return JobCreated.from_created(job, token, region=settings.default_region)

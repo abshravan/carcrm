@@ -15,7 +15,7 @@ before the milestone that needs it.
 | 7 | Workshop dashboard and assignment | ✅ Complete |
 | 8 | Technician portal | ✅ Complete |
 | 9 | Status updates | ✅ Complete |
-| 10 | Customer tracking portal | ⬜ Not started |
+| 10 | Customer tracking portal | ✅ Complete |
 | 11 | Notifications | ⬜ Not started |
 | 12 | Owner dashboard | ⬜ Not started |
 | 13 | Reports | ⬜ Not started |
@@ -668,6 +668,95 @@ which is Milestone 10's whole subject.
   does to the timeline.
 - No duration reporting yet, though every timestamp it needs now exists —
   Milestone 13.
+- The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
+  still open.
+
+## Milestone 10 — Customer tracking portal
+
+**Delivered**
+
+- `jobs.tracking_token_hash`, revision `0011_job_tracking`
+- `GET /track/{token}` — the only unauthenticated route that returns anything
+  about a customer
+- `POST /jobs/{id}/tracking-link` to issue a replacement
+- Booking in — at the counter or the kiosk — returns the link once
+- `/track/{token}`: a phone-shaped page with no sign-in
+- A QR code at the kiosk, and another in reception's re-issue dialog
+- 627 tests, 4 skipped
+
+**Design decisions**
+
+*The link is the credential.* A customer has no account and never will — a
+workshop cannot ask people to register to find out whether their car is ready.
+So the token in the URL carries the authority: 256 bits of randomness, stored
+as a SHA-256 digest exactly like a kiosk device token.
+
+*Which means the plaintext exists once.* It cannot be looked up later, so "show
+me their link again" is necessarily "issue a new one", and the old one stops
+working. The re-issue dialog says so before the button is pressed, because a
+receptionist who thinks they are reading back an existing link would otherwise
+break the one the customer already has.
+
+*A purpose-built response model, not a filtered `JobRead`.* Everything absent
+from `PublicJobRead` is absent by decision: no staff names, no internal notes,
+no cancellation reason, no phone number, no identifiers that reach another
+record. A test asserts on the *whole* field set, so a field added later fails
+rather than quietly publishing itself.
+
+*Notes are withheld entirely.* "Blended into the wing" is fine; there is no way
+to tell it apart from something never meant to leave the workshop. Customer-safe
+updates need notes *marked* as customer safe, which is a feature in its own
+right rather than a field to reuse.
+
+*Customer vocabulary, not workshop vocabulary.* "Awaiting reception" is what a
+queue is called internally; the customer is told "Booked in", with a sentence
+saying what that means for them.
+
+*A wrong token and an invented one are indistinguishable.* Both are `404` with
+the same message, so the page cannot be used to test whether a link ever
+existed.
+
+*Rate limited by caller, not by token.* Limiting per token would bound how often
+one customer may refresh while leaving a sweep across many tokens unlimited —
+exactly backwards.
+
+*Its own router, with no guard at all.* A route without authentication should be
+conspicuous rather than hidden among guarded ones.
+
+*A QR code, generated in-process.* Forty-three characters is unusable as
+something to read off a screen and type. `segno` is pure Python with no
+dependencies of its own; handing customer tracking URLs to a third-party chart
+API to draw would be a data leak dressed up as convenience.
+
+*The public base URL is frontend configuration.* The API has no opinion about
+where the UI is hosted, and returns the token alone.
+
+**Bugs found and fixed while building this**
+
+1. **The QR never rendered.** `segno` writes bytes even for SVG, and the helper
+   used `StringIO`. It raised *inside* a NiceGUI render — no JavaScript error,
+   no failed request — so the kiosk drew the heading and then stopped, taking
+   the Finish button below it with it. Found by looking at a screenshot. There
+   is now a unit test that decodes the data URI and checks it really is SVG.
+2. **`frontend/tests` was never exempted from the docstring rules** that
+   `backend/tests` has had since Milestone 0. Fixed in `pyproject.toml`.
+
+**Deliberately excluded**
+
+Sending the link by SMS or email (Milestone 11), live updates instead of a
+refresh button (11), customer-visible progress notes, photos (14), and any way
+for a customer to reply. The page is read-only on purpose.
+
+**Known gaps**
+
+- Distribution is by QR at the counter or the kiosk. A customer who books by
+  phone has no way to receive a link until Milestone 11.
+- Links never expire. A delivered job's link keeps working, which is deliberate
+  — people check afterwards — but there is no retention policy.
+- The rate limiter is keyed on `X-Forwarded-For` when present, which is
+  client-supplied. Sound only behind a proxy that overwrites it.
+- Re-issuing is the only way to recover a lost link, and it silently breaks the
+  old one for anybody else holding it.
 - The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
   still open.
 

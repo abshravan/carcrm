@@ -26,6 +26,7 @@ from backend.schemas.job import (
     JobAssignmentRead,
     JobCancel,
     JobCreate,
+    JobCreated,
     JobEstimateUpdate,
     JobNote,
     JobRead,
@@ -33,6 +34,7 @@ from backend.schemas.job import (
     JobSummary,
     JobUnassign,
     TechnicianRead,
+    TrackingLink,
     VisitReasonOption,
 )
 
@@ -201,7 +203,7 @@ async def get_job(
 
 @router.post(
     "",
-    response_model=JobRead,
+    response_model=JobCreated,
     status_code=status.HTTP_201_CREATED,
     summary="Book a vehicle in",
     description=(
@@ -217,11 +219,12 @@ async def create_job(
     settings: SettingsDep,
     response: Response,
     user: ReceptionOrAbove,
-) -> JobRead:
+) -> JobCreated:
     """Create a job request."""
     job = await service.create(payload, source=JobSource.RECEPTION, created_by=user)
+    token = await service.mint_tracking_token(job.id)
     response.headers["Location"] = f"/api/v1/jobs/{job.id}"
-    return JobRead.from_model(job, region=settings.default_region)
+    return JobCreated.from_created(job, token, region=settings.default_region)
 
 
 @router.post(
@@ -362,6 +365,25 @@ async def deliver_job(
     """Record the handover."""
     job = await service.deliver(job_id, delivered_by=user, note=payload.note)
     return JobRead.from_model(job, region=settings.default_region)
+
+
+@router.post(
+    "/{job_id}/tracking-link",
+    response_model=TrackingLink,
+    summary="Issue a fresh tracking link",
+    description=(
+        "Reception, advisors and owners. Only the digest of a token is stored, "
+        "so an existing link cannot be looked up — asking for one issues a new "
+        "token and **stops the previous link working**. Use it when a customer "
+        "has lost theirs, not to read back the one they already have."
+    ),
+    responses={**UNAUTHORISED, **FORBIDDEN, **NOT_FOUND},
+)
+async def issue_tracking_link(
+    job_id: uuid.UUID, service: JobServiceDep, _: ReceptionOrAbove
+) -> TrackingLink:
+    """Mint a new tracking token for a job."""
+    return TrackingLink(token=await service.mint_tracking_token(job_id))
 
 
 @router.get(

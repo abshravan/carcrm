@@ -20,6 +20,7 @@ from frontend.pages import (
     login,
     reception,
     technician,
+    track,
     vehicles,
     workshop,
 )
@@ -41,6 +42,7 @@ def main() -> None:
     reception.register()
     workshop.register()
     technician.register()
+    track.register()
 
     logger.info(
         "Starting UI on %s:%s → API %s", settings.host, settings.port, settings.api_base_url

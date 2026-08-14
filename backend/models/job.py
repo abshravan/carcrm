@@ -185,6 +185,17 @@ class Job(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # --- Customer tracking (Milestone 10) --------------------------------
+    # SHA-256 of the token in the customer's tracking URL. Only the digest is
+    # stored, so a leaked table yields no working links — and so the plaintext
+    # cannot be looked up later, which is why re-issuing a link necessarily
+    # invalidates the old one.
+    #
+    # Nullable: jobs that predate the feature have no link until somebody asks
+    # for one. Unique, because the token is what identifies the job on a page
+    # with no other credential.
+    tracking_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+
     customer: Mapped[Customer] = relationship(lazy="raise")
     vehicle: Mapped[Vehicle] = relationship(lazy="raise")
     created_by: Mapped[User | None] = relationship(lazy="raise", foreign_keys=[created_by_user_id])

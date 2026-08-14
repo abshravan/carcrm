@@ -26,6 +26,7 @@ from backend.core.exceptions import (
     PermissionDeniedError,
     ValidationError,
 )
+from backend.core.tracking_token import generate_tracking_token, hash_tracking_token
 from backend.models.job import (
     ALLOWED_TRANSITIONS,
     ASSIGNABLE_STATUSES,
@@ -322,6 +323,48 @@ class JobService:
             unassigned=unassigned,
             ready_for_collection=counts[JobStatus.READY],
         )
+
+    # --- Customer tracking -----------------------------------------------
+
+    async def mint_tracking_token(self, job_id: uuid.UUID) -> str:
+        """Issue a fresh tracking token for a job and return the plaintext.
+
+        This is the only moment the plaintext exists — only its digest is
+        stored. So there is no "show me the link again": asking for it means
+        issuing a new one, and the previous link stops working. That is the
+        cost of not keeping a recoverable secret, and it is the right side of
+        the trade for a URL that needs no password.
+
+        Raises:
+            NotFoundError: If no such job exists.
+        """
+        job = await self.get(job_id)
+        token = generate_tracking_token()
+        job.tracking_token_hash = hash_tracking_token(token)
+        await self._jobs.save(job)
+        logger.info(
+            "Tracking link issued",
+            extra={"job_id": str(job_id), "reference": job.reference},
+        )
+        return token
+
+    async def find_by_tracking_token(self, token: str) -> Job:
+        """Return the job a tracking token belongs to.
+
+        Looked up by digest, so the plaintext is never compared against a
+        stored value and the query is a single indexed hit rather than a scan.
+
+        Raises:
+            NotFoundError: If the token matches nothing. Deliberately the same
+                error a made-up token gets — the page must not distinguish
+                "wrong token" from "job deleted", which would turn it into an
+                oracle for whether a link ever existed.
+        """
+        job = await self._jobs.get_by_tracking_hash(hash_tracking_token(token))
+        if job is None:
+            msg = "That tracking link is not valid"
+            raise NotFoundError(msg)
+        return job
 
     # --- Work ------------------------------------------------------------
 

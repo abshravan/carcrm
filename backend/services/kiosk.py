@@ -239,7 +239,7 @@ class KioskService:
         """Return the reasons a customer may choose at the terminal."""
         return self._jobs.visit_reasons()
 
-    async def request_job(self, payload: KioskJobCreate) -> Job:
+    async def request_job(self, payload: KioskJobCreate) -> tuple[Job, str]:
         """Book a vehicle in from the terminal.
 
         The customer is taken from the vehicle rather than from the request, so
@@ -252,6 +252,12 @@ class KioskService:
             ConflictError: If the vehicle or its owner is archived, or the
                 vehicle already has an open job.
             ValidationError: If the reason needs a description and none was given.
+
+        Returns:
+            The job and its freshly minted tracking token. The token exists only
+            here — the terminal turns it into a QR code the customer photographs
+            on their way out, which is the one moment they can be handed it
+            without an SMS.
         """
         vehicle = await self._vehicles.get(payload.vehicle_id)
 
@@ -265,11 +271,12 @@ class KioskService:
             source=JobSource.KIOSK,
             created_by=None,
         )
+        token = await self._jobs.mint_tracking_token(job.id)
         logger.info(
             "Job requested at kiosk",
             extra={"job_id": str(job.id), "reference": job.reference},
         )
-        return job
+        return job, token
 
     async def vehicles_for(self, customer_id: uuid.UUID) -> list[KioskVehicleSummary]:
         """Return the customer's vehicles as the kiosk shows them."""

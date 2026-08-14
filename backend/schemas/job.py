@@ -346,6 +346,125 @@ class TechnicianRead(BaseModel):
     )
 
 
+# What a customer is told each stage means. Deliberately not the staff labels:
+# "Awaiting reception" is workshop vocabulary, and a customer reading it on
+# their phone wants to know what is happening to their car, not what is on
+# somebody's queue.
+CUSTOMER_STATUS_LABELS: dict[JobStatus, str] = {
+    JobStatus.REQUESTED: "Booked in",
+    JobStatus.ACCEPTED: "Accepted by the workshop",
+    JobStatus.IN_PROGRESS: "Being worked on",
+    JobStatus.READY: "Ready to collect",
+    JobStatus.DELIVERED: "Collected",
+    JobStatus.CANCELLED: "Cancelled",
+}
+
+CUSTOMER_STATUS_DETAIL: dict[JobStatus, str] = {
+    JobStatus.REQUESTED: "We have your request and will look at it shortly.",
+    JobStatus.ACCEPTED: "Your vehicle is booked in and waiting to be started.",
+    JobStatus.IN_PROGRESS: "One of our technicians is working on your vehicle.",
+    JobStatus.READY: "The work is finished. Your vehicle is ready to collect.",
+    JobStatus.DELIVERED: "This job is complete. Thank you.",
+    JobStatus.CANCELLED: "This job was cancelled. Please contact us if that is unexpected.",
+}
+
+
+class PublicJobEvent(BaseModel):
+    """One stage on the customer's view of the timeline.
+
+    Carries the stage and when it happened, and nothing else. Notes are
+    withheld on purpose — they are written by staff for staff, and there is no
+    way to tell "blended into the wing" from something never meant to leave the
+    workshop. Showing customer-safe updates needs notes *marked* as customer
+    safe, which is a feature in its own right, not a field to reuse.
+    """
+
+    status: JobStatus
+    label: str
+    occurred_at: datetime
+
+    @classmethod
+    def from_model(cls, event: JobStatusEvent) -> PublicJobEvent:
+        """Build a customer-facing entry from a status event."""
+        return cls(
+            status=event.to_status,
+            label=CUSTOMER_STATUS_LABELS[event.to_status],
+            occurred_at=event.occurred_at,
+        )
+
+
+class PublicJobRead(BaseModel):
+    """A job as shown to the customer holding its tracking link.
+
+    A separate model rather than a filtered ``JobRead``, because the difference
+    is the point: everything absent here is absent by decision. No staff names,
+    no internal notes, no cancellation reason, no phone number, no assignment,
+    and no identifiers that would let the holder of one link reach anything
+    else. Adding a field to ``JobRead`` must not silently publish it.
+    """
+
+    reference: str
+    status: JobStatus
+    status_label: str = Field(description="In the customer's words, not the workshop's.")
+    status_detail: str = Field(description="A sentence explaining what that means for them.")
+    visit_reason_label: str
+    registration: str
+    vehicle_description: str
+    estimated_completion: date | None = Field(
+        default=None, description="The day promised, if one has been promised."
+    )
+    is_finished: bool = Field(description="True once there is nothing further to wait for.")
+    timeline: list[PublicJobEvent]
+
+    @classmethod
+    def from_model(cls, job: Job, events: list[JobStatusEvent], *, region: str) -> PublicJobRead:
+        """Build the customer's view of a job and its history."""
+        from backend.core.registration import format_registration_for_display
+
+        return cls(
+            reference=job.reference,
+            status=job.status,
+            status_label=CUSTOMER_STATUS_LABELS[job.status],
+            status_detail=CUSTOMER_STATUS_DETAIL[job.status],
+            visit_reason_label=VISIT_REASON_LABELS[job.visit_reason],
+            registration=format_registration_for_display(job.vehicle.registration, region=region),
+            vehicle_description=f"{job.vehicle.make} {job.vehicle.model}",
+            estimated_completion=job.estimated_completion,
+            is_finished=job.status in {JobStatus.DELIVERED, JobStatus.CANCELLED},
+            timeline=[PublicJobEvent.from_model(event) for event in events],
+        )
+
+
+class JobCreated(JobRead):
+    """A job, plus the tracking token minted when it was created.
+
+    A distinct response model rather than an optional field on ``JobRead``,
+    because the token genuinely exists in exactly one response and nowhere
+    else. Declaring it on the shared model would put a permanently-null field
+    on every list row and invite somebody to wonder why it is never populated.
+    """
+
+    tracking_token: str = Field(
+        description="Shown once. Only its digest is stored, so it cannot be fetched again."
+    )
+
+    @classmethod
+    def from_created(cls, job: Job, token: str, *, region: str) -> JobCreated:
+        """Build the creation response from the job and its new token."""
+        return cls(**JobRead.from_model(job, region=region).model_dump(), tracking_token=token)
+
+
+class TrackingLink(BaseModel):
+    """A freshly issued tracking token.
+
+    Returned once, at the moment it is minted. Only the digest is stored, so
+    this value cannot be fetched again — asking for the link a second time
+    issues a new one and stops the old one working.
+    """
+
+    token: str = Field(description="Put this in the tracking URL. Shown once and never again.")
+
+
 class JobStatusCount(BaseModel):
     """How many jobs sit in one status."""
 
