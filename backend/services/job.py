@@ -23,15 +23,19 @@ from backend.core.config import Settings
 from backend.core.exceptions import ConflictError, NotFoundError, ValidationError
 from backend.models.job import (
     ALLOWED_TRANSITIONS,
+    ASSIGNABLE_STATUSES,
     OPEN_STATUSES,
     Job,
     JobSource,
     JobStatus,
     VisitReason,
 )
-from backend.models.user import User
+from backend.models.job_assignment import JobAssignment
+from backend.models.user import User, UserRole
 from backend.repositories.customer import CustomerRepository
 from backend.repositories.job import JobRepository
+from backend.repositories.job_assignment import JobAssignmentRepository
+from backend.repositories.user import UserRepository
 from backend.repositories.vehicle import VehicleRepository
 from backend.schemas.job import (
     JOB_STATUS_LABELS,
@@ -39,6 +43,7 @@ from backend.schemas.job import (
     JobCreate,
     JobStatusCount,
     JobSummary,
+    TechnicianRead,
     VisitReasonOption,
 )
 
@@ -61,11 +66,15 @@ class JobService:
         jobs: JobRepository,
         customers: CustomerRepository,
         vehicles: VehicleRepository,
+        assignments: JobAssignmentRepository,
+        users: UserRepository,
         settings: Settings,
     ) -> None:
         self._jobs = jobs
         self._customers = customers
         self._vehicles = vehicles
+        self._assignments = assignments
+        self._users = users
         self._region = settings.default_region
 
     @staticmethod
@@ -180,6 +189,8 @@ class JobService:
         statuses: list[JobStatus] | None = None,
         customer_id: uuid.UUID | None = None,
         vehicle_id: uuid.UUID | None = None,
+        technician_id: uuid.UUID | None = None,
+        assigned: bool | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[Job], int]:
@@ -189,6 +200,8 @@ class JobService:
             statuses=statuses,
             customer_id=customer_id,
             vehicle_id=vehicle_id,
+            technician_id=technician_id,
+            assigned=assigned,
             limit=limit,
             offset=offset,
         )
@@ -277,9 +290,12 @@ class JobService:
         return await self.get(job_id)
 
     async def summary(self, *, today: date | None = None) -> JobSummary:
-        """Return the counts a reception dashboard opens with."""
+        """Return the counts a dashboard opens with."""
         counts = await self._jobs.count_by_status()
         overdue = await self._jobs.count_overdue(today=today or datetime.now(UTC).date())
+        _, unassigned = await self._jobs.search(
+            statuses=sorted(ASSIGNABLE_STATUSES), assigned=False, limit=1
+        )
 
         return JobSummary(
             counts=[
@@ -289,7 +305,166 @@ class JobService:
             awaiting_reception=counts[JobStatus.REQUESTED],
             open_total=sum(counts[status] for status in OPEN_STATUSES),
             overdue=overdue,
+            unassigned=unassigned,
         )
+
+    # --- Assignment ------------------------------------------------------
+
+    async def technicians(self) -> list[TechnicianRead]:
+        """Return the active technicians with how much work each is holding.
+
+        The workload is what an advisor is actually deciding on, so it is
+        returned with the list rather than left to the caller to count.
+        """
+        people = await self._assignments.list_technicians()
+        counts = await self._assignments.active_counts_by_technician()
+        return [
+            TechnicianRead(
+                id=person.id,
+                full_name=person.full_name,
+                email=person.email,
+                active_jobs=counts.get(person.id, 0),
+            )
+            for person in people
+        ]
+
+    async def assignments(self, job_id: uuid.UUID) -> list[JobAssignment]:
+        """Return every spell of work on a job, oldest first.
+
+        Raises:
+            NotFoundError: If no such job exists.
+        """
+        await self.get(job_id)
+        return await self._assignments.history_for_job(job_id)
+
+    async def assign(
+        self,
+        job_id: uuid.UUID,
+        *,
+        technician_id: uuid.UUID,
+        assigned_by: User,
+        note: str | None = None,
+    ) -> Job:
+        """Put a technician on a job.
+
+        Assigning does **not** start the work: a job stays ``accepted`` until
+        somebody actually picks up a spanner, which is Milestone 8's business.
+        Conflating the two would mark a car as being worked on because it was
+        put on a list on Friday afternoon.
+
+        Reassignment is not an error — people go off sick and paint jobs move
+        around. The previous technician's spell is closed and a new one opened,
+        so the history survives.
+
+        Raises:
+            NotFoundError: If the job or the technician does not exist.
+            ConflictError: If the job is not in a state anybody can work on,
+                the technician is not a technician, their account is inactive,
+                or they are already on this job.
+        """
+        job = await self.get(job_id)
+        self._require_assignable(job)
+
+        technician = await self._users.get(technician_id)
+        if technician is None:
+            msg = f"User {technician_id} does not exist"
+            raise NotFoundError(msg, details={"technician_id": str(technician_id)})
+        if technician.role is not UserRole.TECHNICIAN:
+            # Not merely tidiness: Milestone 8's screen is reached by role, so
+            # an advisor "assigned" a job would never be shown it.
+            # Phrased without an article on the role: "a advisor" and "an
+            # owner" cannot both come out of one f-string, and the role name is
+            # the part worth reading anyway.
+            msg = (
+                f"{technician.full_name} is not a technician — "
+                f"their role is {technician.role.value}"
+            )
+            raise ConflictError(
+                msg,
+                details={"technician_id": str(technician_id), "role": technician.role.value},
+            )
+        if not technician.is_active:
+            msg = f"{technician.full_name}'s account is deactivated"
+            raise ConflictError(msg, details={"technician_id": str(technician_id)})
+
+        current = await self._assignments.active_for_job(job_id)
+        if current is not None:
+            if current.technician_id == technician_id:
+                msg = f"{technician.full_name} is already on {job.reference}"
+                raise ConflictError(
+                    msg,
+                    details={"job_id": str(job_id), "technician_id": str(technician_id)},
+                )
+            await self._close(current, note=note)
+
+        await self._assignments.add(
+            JobAssignment(
+                job_id=job_id,
+                technician_id=technician_id,
+                assigned_by_user_id=assigned_by.id,
+                assigned_at=datetime.now(UTC),
+                note=note,
+            )
+        )
+        logger.info(
+            "Job assigned",
+            extra={
+                "job_id": str(job_id),
+                "reference": job.reference,
+                "technician_id": str(technician_id),
+                "reassignment": current is not None,
+            },
+        )
+        return await self.get(job_id)
+
+    async def unassign(self, job_id: uuid.UUID, *, note: str | None = None) -> Job:
+        """Take the current technician off a job, leaving nobody on it.
+
+        Distinct from reassigning: the job goes back to the workshop queue.
+
+        Raises:
+            NotFoundError: If no such job exists.
+            ConflictError: If nobody is on the job.
+        """
+        job = await self.get(job_id)
+
+        current = await self._assignments.active_for_job(job_id)
+        if current is None:
+            msg = f"Nobody is on {job.reference}"
+            raise ConflictError(msg, details={"job_id": str(job_id)})
+
+        await self._close(current, note=note)
+        logger.info(
+            "Job unassigned",
+            extra={"job_id": str(job_id), "reference": job.reference},
+        )
+        return await self.get(job_id)
+
+    async def _close(self, assignment: JobAssignment, *, note: str | None) -> None:
+        """End a spell of work now.
+
+        The note is appended rather than replaced: what an advisor wrote when
+        putting somebody on a job is not superseded by why they came off it.
+        """
+        assignment.unassigned_at = datetime.now(UTC)
+        if note:
+            assignment.note = f"{assignment.note} · {note}" if assignment.note else note
+        await self._assignments.save(assignment)
+
+    @staticmethod
+    def _require_assignable(job: Job) -> None:
+        """Reject a job nobody could usefully be put on."""
+        if job.status in ASSIGNABLE_STATUSES:
+            return
+
+        if job.status is JobStatus.REQUESTED:
+            msg = f"{job.reference} has not been accepted yet"
+        else:
+            msg = (
+                f"{job.reference} is {JOB_STATUS_LABELS[job.status].lower()} — "
+                "there is no work left to give anybody"
+            )
+        raise ConflictError(msg, details={"job_id": str(job.id), "status": job.status.value})
 
     # --- Internals -------------------------------------------------------
 

@@ -5,12 +5,13 @@ from __future__ import annotations
 import uuid
 from datetime import date
 
-from sqlalchemy import ColumnElement, Select, func, or_, select, text
+from sqlalchemy import ColumnElement, Select, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.models.customer import Customer
 from backend.models.job import JOB_REFERENCE_SEQUENCE, OPEN_STATUSES, Job, JobStatus
+from backend.models.job_assignment import JobAssignment
 from backend.models.vehicle import Vehicle
 from backend.repositories.base import BaseRepository
 
@@ -53,11 +54,23 @@ class JobRepository(BaseRepository[Job]):
             selectinload(Job.vehicle).selectinload(Vehicle.customer),
             selectinload(Job.created_by),
             selectinload(Job.accepted_by),
+            selectinload(Job.active_assignment).selectinload(JobAssignment.technician),
         )
 
     async def get_loaded(self, job_id: uuid.UUID) -> Job | None:
-        """Return a job with its customer, vehicle and author, or ``None``."""
-        stmt = self._with_relations(select(Job).where(Job.id == job_id))
+        """Return a job with its customer, vehicle, author and technician.
+
+        ``populate_existing`` is load bearing. Every write in the service ends
+        by reading the job back through here, and the session's identity map
+        already holds that ``Job`` from the read the write started with —
+        including its relationships as they were *before* the write. Without
+        this, assigning a technician and then returning the job hands back a
+        row that still says nobody is on it: no error, just a stale answer,
+        which is the worst kind.
+        """
+        stmt = self._with_relations(select(Job).where(Job.id == job_id)).execution_options(
+            populate_existing=True
+        )
         return (await self._session.scalars(stmt)).first()
 
     async def get_by_reference(self, reference: str) -> Job | None:
@@ -72,10 +85,18 @@ class JobRepository(BaseRepository[Job]):
         statuses: list[JobStatus] | None = None,
         customer_id: uuid.UUID | None = None,
         vehicle_id: uuid.UUID | None = None,
+        technician_id: uuid.UUID | None = None,
+        assigned: bool | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[Job], int]:
-        """Return one page of jobs, newest first, plus the total count."""
+        """Return one page of jobs, newest first, plus the total count.
+
+        ``technician_id`` narrows to jobs that technician currently holds;
+        ``assigned`` narrows to jobs that do or do not have anybody on them.
+        Both are expressed as ``EXISTS`` over the open assignment rows rather
+        than as a join, so a job cannot appear twice because of its history.
+        """
         stmt = select(Job).join(Job.customer).join(Job.vehicle)
         count_stmt = (
             select(func.count())
@@ -96,6 +117,17 @@ class JobRepository(BaseRepository[Job]):
             stmt = stmt.where(Job.vehicle_id == vehicle_id)
             count_stmt = count_stmt.where(Job.vehicle_id == vehicle_id)
 
+        if technician_id is not None:
+            held = self._has_active_assignment(technician_id=technician_id)
+            stmt = stmt.where(held)
+            count_stmt = count_stmt.where(held)
+
+        if assigned is not None:
+            has_anybody = self._has_active_assignment()
+            condition = has_anybody if assigned else ~has_anybody
+            stmt = stmt.where(condition)
+            count_stmt = count_stmt.where(condition)
+
         if term:
             condition = self._match(term)
             stmt = stmt.where(condition)
@@ -108,6 +140,9 @@ class JobRepository(BaseRepository[Job]):
             .order_by(Job.reference_number.desc())
             .limit(limit)
             .offset(offset)
+            # Same reason as get_loaded: rows already in the identity map would
+            # otherwise keep the relationship state they were first loaded with.
+            .execution_options(populate_existing=True)
         )
         records = list((await self._session.scalars(stmt)).all())
         total = (await self._session.scalar(count_stmt)) or 0
@@ -138,6 +173,21 @@ class JobRepository(BaseRepository[Job]):
             )
         )
         return int(await self._session.scalar(stmt) or 0)
+
+    @staticmethod
+    def _has_active_assignment(*, technician_id: uuid.UUID | None = None) -> ColumnElement[bool]:
+        """Build an ``EXISTS`` over the job's open assignment.
+
+        A correlated subquery rather than a join: joining would multiply a job
+        by its assignment history, and the caller wants one row per job.
+        """
+        condition = exists().where(
+            JobAssignment.job_id == Job.id,
+            JobAssignment.unassigned_at.is_(None),
+        )
+        if technician_id is not None:
+            condition = condition.where(JobAssignment.technician_id == technician_id)
+        return condition
 
     @staticmethod
     def _match(term: str) -> ColumnElement[bool]:

@@ -620,6 +620,145 @@ Start with `make ui`, open <http://localhost:8080>.
 | An anonymous visitor goes to login first | `test_login_is_checked_before_role` |
 | The landing page shares the role list rather than repeating it | `test_home_shares_the_list_rather_than_repeating_it` |
 
+---
+
+# Milestone 7 — Workshop dashboard and assignment
+
+## Setup
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 244 | `alembic heads` | One head (`0008_job_assignments`) | ✅ |
+| 245 | `upgrade` → `downgrade base` → `upgrade` | 8 / 8 / 8 revisions | ✅ |
+| 246 | `alembic revision --autogenerate` | No drift | ✅ |
+| 247 | `pg_indexes` for `job_assignments` | Partial unique index carries `WHERE (unassigned_at IS NULL)` | ✅ |
+
+## Database-level guards
+
+These bypass the service deliberately — the point is that the database holds
+the line when two advisors act at the same instant.
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 248 | Direct SQL: second open row for one job | Rejected by `uq_job_assignments_one_active_per_job` | ✅ |
+| 249 | Direct SQL: `unassigned_at` an hour before `assigned_at` | Rejected by `ck_job_assignments_ended_after_it_started` | ✅ |
+| 250 | Direct SQL: delete a technician who has worked | Rejected by the RESTRICT foreign key | ✅ |
+
+## Technicians and workload
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 251 | `GET /jobs/technicians` with nobody assigned | Both technicians, `active_jobs: 0`, ordered by name | ✅ |
+| 252 | `GET /jobs/summary` | `unassigned` counts assignable work with nobody on it | ✅ |
+| 253 | A `requested` job | Counted in `awaiting_reception`, **not** in `unassigned` | ✅ |
+| 254 | Route order | `/jobs/technicians` is not parsed as `/jobs/{id}` | ✅ |
+
+## Assigning
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 255 | `POST /jobs/{id}/assign` to Sam, with a note | `200`, `assigned_technician_name: "Sam Panel"` | ✅ |
+| 256 | Job status afterwards | Still `accepted` — assigning does not start the work | ✅ |
+| 257 | Assign Sam again | `409` "Sam Panel is already on J-00001" | ✅ |
+| 258 | Assign Alex instead | `200` — reassignment is not an error | ✅ |
+| 259 | `GET /jobs/{id}/assignments` | Both spells; Sam closed, Alex open | ✅ |
+| 260 | The closing note | Appended: "Rush job for Friday · Sam is off sick" | ✅ |
+| 261 | Workload after reassigning | Sam 0, Alex 1 | ✅ |
+| 262 | Assign a `requested` job | `409` "J-00003 has not been accepted yet" | ✅ |
+| 263 | Assign a cancelled job | `409` "there is no work left to give anybody" | ✅ |
+| 264 | Assign a user who is not a technician | `409` naming their actual role | ✅ |
+| 265 | Assign an id that does not exist | `404` | ✅ |
+
+## Unassigning
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 266 | `POST /jobs/{id}/unassign` with a note | `200`, nobody on the job | ✅ |
+| 267 | Unassign again | `409` "Nobody is on J-00001" | ✅ |
+| 268 | The spell afterwards | Closed, not deleted; note kept | ✅ |
+
+## Workload means what it says
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 269 | Cancel a job while a technician is on it | `200` | ✅ |
+| 270 | The assignment row | Still open — nobody unassigns a car that has been driven away | ✅ |
+| 271 | That technician's `active_jobs` | Back to 0 — closed work is not workload | ✅ |
+
+## Filters
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 272 | `?assigned=false&status=accepted` | The workshop queue | ✅ |
+| 273 | `?assigned=true&status=accepted` | Only work somebody is on | ✅ |
+| 274 | `?technician_id=` after a reassignment | The past holder matches nothing; each job appears once | ✅ |
+
+## Authorisation
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 275 | Advisor assigns | `200` | ✅ |
+| 276 | Owner assigns | `200` | ✅ |
+| 277 | Reception assigns | `403` — taking a vehicle in is not giving the work out | ✅ |
+| 278 | Technician assigns themselves | `403` | ✅ |
+| 279 | Reception unassigns | `403` | ✅ |
+| 280 | Technician reads the workload | `200` — not restricted | ✅ |
+| 281 | Technician reads a job's history | `200` | ✅ |
+| 282 | Anonymous reads the workload | `401` | ✅ |
+
+## Workshop UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 283 | Sign in as an advisor | Offered both Workshop and Reception | ✅ |
+| 284 | Open `/workshop` | Tiles, "Who is free", the queue and the benches | ✅ |
+| 285 | Queue heading | "Waiting to be given out (2)" | ✅ |
+| 286 | Bench strip | Both technicians, both reading "free" | ✅ |
+| 287 | Press Assign | Dialog naming the job, with each technician's load beside their name | ✅ |
+| 288 | Choose Sam | Toast, job moves to the benches, counts move, Sam shows "1 on the go" | ✅ |
+| 289 | Press Reassign | Dialog says Reassign; Sam shown as "already on this job", not offered | ✅ |
+| 290 | Choose Alex with a note | Row now names Alex; still one on the benches | ✅ |
+| 291 | Press Take off | Back to "Nothing out with a technician" and into the queue | ✅ |
+| 292 | Sign in as reception | No Workshop button; Reception still offered | ✅ |
+| 293 | Type `/workshop` as reception | Redirected home; no queue shown | ✅ |
+| 294 | Type `/workshop` as a technician | Redirected home | ✅ |
+| 295 | 768 px viewport | Tiles and bench cards rewrap; buttons stay touch-sized | ✅ |
+| 296 | Browser console | No JavaScript errors | ✅ |
+
+## Milestone 7 edge and failure cases covered by automated tests
+
+| Case | Test |
+|---|---|
+| Assignable is narrower than open at both ends | `test_assignable_is_narrower_than_open_at_both_ends` |
+| Assigning records who, by whom, and when | `test_assigning_records_the_technician` |
+| Assigning does not start the work | `test_assigning_does_not_start_the_work` |
+| A requested job cannot be assigned | `test_a_requested_job_cannot_be_assigned` |
+| A cancelled job cannot be assigned | `test_a_cancelled_job_cannot_be_assigned` |
+| A non-technician cannot be assigned | `test_a_non_technician_cannot_be_assigned` |
+| A deactivated technician cannot be assigned | `test_a_deactivated_technician_cannot_be_assigned` |
+| The same person twice is refused | `test_assigning_the_same_person_twice_is_rejected` |
+| Reassignment keeps the person it replaced | `test_reassigning_keeps_the_person_it_replaced` |
+| Only one spell stays open | `test_only_one_spell_stays_open` |
+| The closing note is appended, not substituted | `test_the_closing_note_is_appended_not_substituted` |
+| A technician can come back to a job | `test_a_technician_can_come_back_to_a_job` |
+| Unassigning closes rather than deletes | `test_the_spell_is_closed_not_deleted` |
+| Unassigning frees the partial index | `test_somebody_can_be_put_back_on_afterwards` |
+| Unassigning an empty job is refused | `test_unassigning_an_empty_job_is_rejected` |
+| Many closed spells are permitted | `test_the_index_permits_many_closed_spells` |
+| A spell never ends before it starts | `test_the_end_of_a_spell_is_never_before_its_start` |
+| Closed jobs do not count as workload | `test_a_closed_job_does_not_count_against_a_technician` |
+| Reassignment moves the load across | `test_reassignment_moves_the_load_across` |
+| Technicians ordered by name, not load | `test_technicians_are_ordered_by_name` |
+| Only active technicians are offered | `test_deactivated_technicians_are_not_offered`, `test_only_technicians_appear` |
+| A job with a history appears once | `test_filtering_by_technician_returns_each_job_once` |
+| A past assignment does not match | `test_a_past_assignment_does_not_match` |
+| The summary counts unassigned work | `test_the_summary_counts_unassigned_work` |
+| A requested job is not "unassigned" | `test_a_requested_job_is_not_counted_as_unassigned` |
+| Every list row loads its assignment | `test_every_row_in_a_list_loads_its_assignment` |
+| Reception and technicians cannot assign | `test_reception_cannot_assign`, `test_a_technician_cannot_assign_themselves` |
+| `/jobs/technicians` is not shadowed by `/jobs/{id}` | `test_technicians_is_not_shadowed_by_the_id_route` |
+| The workshop is advisors and owners | `test_the_workshop_is_advisors_and_owners` |
+
 ## Not verified in this environment
 
 `docker compose up` was not executed — no Docker daemon was available in the

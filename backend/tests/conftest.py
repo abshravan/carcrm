@@ -22,6 +22,12 @@ from backend.core.security import create_token, hash_password
 from backend.database.base import Base
 from backend.main import create_app
 from backend.models.user import User, UserRole
+from backend.repositories.customer import CustomerRepository
+from backend.repositories.job import JobRepository
+from backend.repositories.job_assignment import JobAssignmentRepository
+from backend.repositories.user import UserRepository
+from backend.repositories.vehicle import VehicleRepository
+from backend.services.job import JobService
 
 SQLITE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -156,3 +162,21 @@ def auth_headers(settings: Settings) -> Callable[[User], dict[str, str]]:
         return {"Authorization": f"Bearer {token}"}
 
     return build
+
+
+@pytest.fixture
+def job_service(sqlite_session: AsyncSession, settings: Settings) -> JobService:
+    """Return a job service backed by the in-memory database.
+
+    Lives here rather than beside the tests that use it: the service has
+    collaborators added to it most milestones, and three copies of this wiring
+    is three places to forget.
+    """
+    return JobService(
+        jobs=JobRepository(sqlite_session),
+        customers=CustomerRepository(sqlite_session),
+        vehicles=VehicleRepository(sqlite_session),
+        assignments=JobAssignmentRepository(sqlite_session),
+        users=UserRepository(sqlite_session),
+        settings=settings,
+    )

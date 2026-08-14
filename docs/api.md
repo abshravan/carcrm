@@ -258,12 +258,16 @@ both are covered by tests.
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/jobs/visit-reasons` | Any staff | Selectable reasons, with wording |
-| GET | `/jobs/summary` | Any staff | Counts by status, plus open and overdue totals |
+| GET | `/jobs/summary` | Any staff | Counts by status, plus open, overdue and unassigned totals |
+| GET | `/jobs/technicians` | Any staff | Technicians with their current workload |
 | GET | `/jobs` | Any staff | List and search (`?search=`, `?status=`, `?customer_id=`) |
 | GET | `/jobs/by-reference/{ref}` | Any staff | Find by job number, case-insensitive |
 | GET | `/jobs/{id}` | Any staff | One job |
 | POST | `/jobs` | Reception+ | Book a vehicle in |
 | POST | `/jobs/{id}/cancel` | Reception+ | Withdraw a job |
+| GET | `/jobs/{id}/assignments` | Any staff | Who has worked on it, oldest first |
+| POST | `/jobs/{id}/assign` | Advisor+ | Put a technician on it |
+| POST | `/jobs/{id}/unassign` | Advisor+ | Take the technician off it |
 | POST | `/jobs/{id}/accept` | Reception+ | Take a job in, optionally promising a day |
 | PATCH | `/jobs/{id}/estimate` | Reception+ | Set or clear the estimated completion date |
 | GET | `/kiosk/visit-reasons` | Kiosk | The same list, for the terminal |
@@ -271,8 +275,8 @@ both are covered by tests.
 
 `status` is repeatable: `?status=requested&status=accepted`.
 
-The literal paths are declared before `/jobs/{id}`, so `summary` is never parsed
-as a UUID. FastAPI matches in declaration order, which makes that ordering load
+The literal paths (`visit-reasons`, `summary`, `technicians`) are declared before
+`/jobs/{id}`, so none of them is ever parsed as a UUID. FastAPI matches in declaration order, which makes that ordering load
 bearing rather than cosmetic — there is a test pinning it.
 
 ### The rules that matter
@@ -318,7 +322,8 @@ each may become is declared as a table in the model and enforced by one guard:
 | `delivered` | — |
 | `cancelled` | — |
 
-Milestone 6 implements creation, acceptance and cancellation. Starting work,
+Milestone 7 implements creation, acceptance, assignment and cancellation.
+Assignment is orthogonal to the lifecycle — it moves no status. Starting work,
 finishing it and handing the vehicle back arrive with the screens that do them.
 A delivered job cannot be cancelled — that would rewrite history rather than
 withdraw a request.
@@ -347,11 +352,67 @@ check is on the input only — a stored date that has since passed is exactly wh
 `overdue` counts, so it is never rejected retroactively, and closed jobs are
 excluded from the count entirely.
 
+### Assigning a technician
+
+`POST /jobs/{id}/assign` takes the technician and an optional note:
+
+```json
+{ "technician_id": "…", "note": "Sam is off sick" }
+```
+
+**Assigning does not start the work.** The job stays `accepted` until a
+technician picks it up, which is Milestone 8. Marking it `in_progress` here
+would tell the customer work had begun because somebody was pencilled in on
+Friday afternoon.
+
+**Reassignment is not an error.** Assigning a job that already has somebody on
+it closes their spell and opens a new one, so the previous technician survives
+in the history. Only assigning the *same* person twice returns `409` — that
+would otherwise close and reopen an identical row on a double tap.
+
+**The closing note is appended, not replaced.** Why somebody came off a job does
+not supersede why they went on it.
+
+Refused with `409` when the job is not `accepted` or `in_progress`, when the
+named user is not a technician, or when their account is deactivated — all three
+would produce an assignment nobody would ever act on, since Milestone 8's screen
+is reached by role.
+
+`POST /jobs/{id}/unassign` returns the job to the queue with nobody on it. To
+hand it to somebody else, assign instead: that keeps the handover as one event
+rather than two.
+
+`GET /jobs/{id}/assignments` returns every spell, oldest first, closed ones
+included.
+
+### Filtering by who is on a job
+
+`?assigned=false` is the workshop queue — work nobody has been put on.
+`?technician_id=` narrows to what that technician currently holds, which means
+*now*, not ever: a past spell does not match. Both are `EXISTS` subqueries, so a
+job with a long history still appears once.
+
+### Technicians and workload
+
+`GET /jobs/technicians` returns active technicians by name, each with
+`active_jobs`.
+
+That count is assignable jobs, **not** open assignment rows. Nobody goes back to
+press Unassign on a car that has already been driven away, so a cancelled or
+delivered job keeps its open row; counting those would show technicians as
+permanently busier than they are, and this is the number the next assignment
+decision is made on.
+
+Ordered by name rather than by load: a picker that reorders itself as work is
+handed out is unusable.
+
 ### The summary
 
 `GET /jobs/summary` returns every status with its count — including the zeroes,
 so a dashboard can lay out fixed tiles — alongside `awaiting_reception`,
-`open_total` (everything not delivered or cancelled) and `overdue`.
+`open_total` (everything not delivered or cancelled), `overdue`, and
+`unassigned` — assignable jobs with nobody on them, which is the workshop's
+queue rather than reception's.
 
 Readable by any signed-in member of staff. The counts are not sensitive, and the
 workshop and owner dashboards both want them.

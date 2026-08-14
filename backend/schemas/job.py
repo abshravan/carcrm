@@ -12,6 +12,7 @@ from backend.models.job import JobSource, JobStatus, VisitReason
 
 if TYPE_CHECKING:
     from backend.models.job import Job
+    from backend.models.job_assignment import JobAssignment
 
 DESCRIPTION_MAX_LENGTH = 2000
 
@@ -85,6 +86,13 @@ class JobRead(BaseModel):
     estimated_completion: date | None = Field(
         default=None, description="The day the customer can expect it back."
     )
+    assigned_technician_id: uuid.UUID | None = Field(
+        default=None, description="Who is on it now. Null when nobody is."
+    )
+    assigned_technician_name: str | None = None
+    assigned_at: datetime | None = Field(
+        default=None, description="When the current technician was put on it."
+    )
     customer: JobCustomerSummary
     vehicle: JobVehicleSummary
     created_by_name: str | None = Field(
@@ -97,6 +105,8 @@ class JobRead(BaseModel):
     def from_model(cls, job: Job, *, region: str) -> JobRead:
         """Build a response from a ``Job`` with its relations eager-loaded."""
         from backend.core.registration import format_registration_for_display
+
+        assignment = job.active_assignment
 
         return cls(
             id=job.id,
@@ -111,6 +121,9 @@ class JobRead(BaseModel):
             accepted_at=job.accepted_at,
             accepted_by_name=job.accepted_by.full_name if job.accepted_by else None,
             estimated_completion=job.estimated_completion,
+            assigned_technician_id=assignment.technician_id if assignment else None,
+            assigned_technician_name=assignment.technician.full_name if assignment else None,
+            assigned_at=assignment.assigned_at if assignment else None,
             customer=JobCustomerSummary.model_validate(job.customer),
             vehicle=JobVehicleSummary(
                 id=job.vehicle.id,
@@ -188,6 +201,85 @@ class JobEstimateUpdate(BaseModel):
     estimated_completion: date | None
 
 
+class JobAssign(BaseModel):
+    """Payload for putting a technician on a job."""
+
+    technician_id: uuid.UUID
+    note: str | None = Field(
+        default=None,
+        max_length=DESCRIPTION_MAX_LENGTH,
+        description="Why, in the advisor's words: 'back from paint', 'Sam is off sick'.",
+    )
+
+    @field_validator("note")
+    @classmethod
+    def _blank_becomes_null(cls, value: str | None) -> str | None:
+        """Store an empty note as NULL rather than an empty string."""
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+
+class JobUnassign(BaseModel):
+    """Payload for taking a technician off a job."""
+
+    note: str | None = Field(default=None, max_length=DESCRIPTION_MAX_LENGTH)
+
+    @field_validator("note")
+    @classmethod
+    def _blank_becomes_null(cls, value: str | None) -> str | None:
+        """Store an empty note as NULL."""
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+
+class JobAssignmentRead(BaseModel):
+    """One spell of work, as returned by the API."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    technician_id: uuid.UUID
+    technician_name: str
+    assigned_by_name: str | None = Field(
+        default=None, description="The advisor who made the decision."
+    )
+    assigned_at: datetime
+    unassigned_at: datetime | None = Field(
+        default=None, description="Null while this technician is still on the job."
+    )
+    is_active: bool
+    note: str | None
+
+    @classmethod
+    def from_model(cls, assignment: JobAssignment) -> JobAssignmentRead:
+        """Build a response from a ``JobAssignment`` with its relations loaded."""
+        return cls(
+            id=assignment.id,
+            technician_id=assignment.technician_id,
+            technician_name=assignment.technician.full_name,
+            assigned_by_name=(assignment.assigned_by.full_name if assignment.assigned_by else None),
+            assigned_at=assignment.assigned_at,
+            unassigned_at=assignment.unassigned_at,
+            is_active=assignment.is_active,
+            note=assignment.note,
+        )
+
+
+class TechnicianRead(BaseModel):
+    """A technician, with how much work is on their bench."""
+
+    id: uuid.UUID
+    full_name: str
+    email: str
+    active_jobs: int = Field(
+        description="Assignable jobs currently on this technician — what an advisor divides by."
+    )
+
+
 class JobStatusCount(BaseModel):
     """How many jobs sit in one status."""
 
@@ -197,9 +289,13 @@ class JobStatusCount(BaseModel):
 
 
 class JobSummary(BaseModel):
-    """The counts a reception dashboard opens with."""
+    """The counts a dashboard opens with."""
 
     counts: list[JobStatusCount]
     awaiting_reception: int = Field(description="Jobs nobody has taken in yet.")
     open_total: int = Field(description="Everything still live in the workshop.")
     overdue: int = Field(description="Open jobs whose estimated completion date has passed.")
+    unassigned: int = Field(
+        default=0,
+        description="Jobs ready to be worked on with nobody on them — the workshop's queue.",
+    )

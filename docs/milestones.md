@@ -11,8 +11,8 @@ before the milestone that needs it.
 | 3 | Vehicle management | ✅ Complete |
 | 4 | Customer kiosk | ✅ Complete |
 | 5 | Job creation | ✅ Complete |
-| 6 | Reception dashboard | ⬜ Not started |
-| 7 | Workshop dashboard | ⬜ Not started |
+| 6 | Reception dashboard | ✅ Complete |
+| 7 | Workshop dashboard and assignment | ✅ Complete |
 | 8 | Technician portal | ⬜ Not started |
 | 9 | Status updates | ⬜ Not started |
 | 10 | Customer tracking portal | ⬜ Not started |
@@ -427,6 +427,91 @@ move it on.
   workshop and would not be for fifty.
 - No audit trail beyond the latest acceptance: re-accepting is impossible, so
   nothing is lost yet, but Milestone 9's progress updates will need real history.
+- The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
+  still open.
+
+## Milestone 7 — Workshop dashboard and assignment
+
+**Delivered**
+
+- `job_assignments` table, revision `0008_job_assignments` — a history, not a
+  column
+- `ASSIGNABLE_STATUSES`, narrower than open at both ends
+- `POST /jobs/{id}/assign`, `POST /jobs/{id}/unassign`,
+  `GET /jobs/{id}/assignments`, `GET /jobs/technicians`
+- `?assigned=` and `?technician_id=` filters, and `unassigned` on the summary
+- `/workshop`: counts, who is free, the queue, and the benches
+- 522 tests, 4 skipped
+
+**Design decisions**
+
+*A table, not a column on `jobs`.* A single `assigned_technician_id` would be
+smaller and would lose the previous technician the moment anybody was swapped
+out. Swapping is normal — someone is off sick, a paint job goes to whoever is
+free — and Milestone 13 reports on technician workload, which is a question
+about the past. So the past has to survive.
+
+*One active technician per job, enforced by a partial unique index.* Unique
+among the rows where `unassigned_at IS NULL`; a plain unique constraint on
+`job_id` would forbid the history the table exists to keep. It is in the
+database and not only in the service because a reassignment is a close followed
+by an open, and two advisors pressing Assign at the same moment would otherwise
+leave a job with two technicians and no error at all.
+
+*Assigning does not start the work.* The job stays `accepted` until a technician
+actually picks it up, which is Milestone 8. Conflating the two would tell a
+customer work had begun because somebody was pencilled in on Friday afternoon.
+
+*Reassignment is not an error.* Assigning a job that already has somebody on it
+closes their spell and opens a new one. Only assigning the *same* person twice
+is refused, because that would otherwise close and reopen an identical row on a
+double tap.
+
+*The closing note is appended, not replaced.* Why somebody came off a job does
+not supersede why they went on it.
+
+*`technician_id` is RESTRICT where `created_by_user_id` is SET NULL.* Those
+columns are context — a job still means something when the receptionist who
+typed it in has left. This row *is* the technician; nulling it would leave a
+record saying somebody unspecified worked on something, which is worse than no
+record. Deactivating an account is the normal path and is unaffected.
+
+*Workload counts assignable jobs, not open assignment rows.* Nobody goes back to
+press Unassign on a car that has already been driven away, so a cancelled or
+delivered job keeps its open row. Counting those would show technicians as
+permanently busier than they are — and that count is exactly the number the next
+assignment decision is made on.
+
+*The filters are `EXISTS`, not joins.* Joining a job to its assignment history
+would return it once per past spell.
+
+*Assigning is advisors and owners; reception is deliberately excluded.*
+Reception takes vehicles in. Deciding who works on what is a different
+judgement, made by somebody who knows what is on each bench. An advisor keeps
+reception's dashboard too, being senior to it.
+
+*A separate screen from reception's.* The two roles look at the same jobs and
+ask different questions of them. It refreshes every 45 seconds rather than 20:
+work moves in hours, not in the time it takes a customer to walk from the kiosk
+to the counter.
+
+**Deliberately excluded**
+
+The technician's own screen and starting work (Milestone 8), progress updates
+and completion (9), customer-facing tracking (10), live push instead of polling
+(11). An assigned job sits in "Accepted" until Milestone 8 gives the technician
+a way to pick it up.
+
+**Known gaps**
+
+- One technician per job. Real body shops put a panel beater and a painter on
+  the same car; the table shape allows it — drop the partial index — but nothing
+  above it does yet.
+- No capacity model. "Free" means zero jobs, not zero hours, so a technician
+  with one week-long job looks busier than one with two hour-long ones.
+- `GET /jobs/technicians` is readable by any signed-in user, like the summary.
+- The assignment history has no screen of its own; the endpoint exists and
+  Milestone 9's timeline is where it belongs.
 - The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
   still open.
 

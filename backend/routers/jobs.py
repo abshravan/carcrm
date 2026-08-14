@@ -11,16 +11,26 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Response, status
 
-from backend.api.deps import CurrentUser, JobServiceDep, ReceptionOrAbove, SettingsDep
+from backend.api.deps import (
+    AdvisorOrAbove,
+    CurrentUser,
+    JobServiceDep,
+    ReceptionOrAbove,
+    SettingsDep,
+)
 from backend.models.job import JobSource, JobStatus
 from backend.schemas.common import ErrorResponse, Page, PageMeta
 from backend.schemas.job import (
     JobAccept,
+    JobAssign,
+    JobAssignmentRead,
     JobCancel,
     JobCreate,
     JobEstimateUpdate,
     JobRead,
     JobSummary,
+    JobUnassign,
+    TechnicianRead,
     VisitReasonOption,
 )
 
@@ -66,12 +76,28 @@ async def job_summary(service: JobServiceDep, _: CurrentUser) -> JobSummary:
 
 
 @router.get(
+    "/technicians",
+    response_model=list[TechnicianRead],
+    summary="Technicians and their current workload",
+    description=(
+        "Active technicians, by name, each with the number of assignable jobs "
+        "currently on them — what an advisor divides the work by."
+    ),
+    responses=UNAUTHORISED,
+)
+async def list_technicians(service: JobServiceDep, _: CurrentUser) -> list[TechnicianRead]:
+    """Return the technicians with their workload."""
+    return await service.technicians()
+
+
+@router.get(
     "",
     response_model=Page[JobRead],
     summary="List and search jobs",
     description=(
         "Any signed-in staff member. `search` matches the job reference, the "
-        "plate or the customer's name. `status` may be repeated."
+        "plate or the customer's name. `status` may be repeated. `assigned=false` "
+        "is the workshop queue: work nobody has been put on."
     ),
     responses=UNAUTHORISED,
 )
@@ -85,6 +111,12 @@ async def list_jobs(
     ] = None,
     customer_id: Annotated[uuid.UUID | None, Query()] = None,
     vehicle_id: Annotated[uuid.UUID | None, Query()] = None,
+    technician_id: Annotated[
+        uuid.UUID | None, Query(description="Jobs this technician currently holds.")
+    ] = None,
+    assigned: Annotated[
+        bool | None, Query(description="Whether anybody is currently on the job.")
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[JobRead]:
@@ -94,6 +126,8 @@ async def list_jobs(
         statuses=status_filter,
         customer_id=customer_id,
         vehicle_id=vehicle_id,
+        technician_id=technician_id,
+        assigned=assigned,
         limit=limit,
         offset=offset,
     )
@@ -226,4 +260,74 @@ async def set_job_estimate(
     job = await service.set_estimated_completion(
         job_id, estimated_completion=payload.estimated_completion
     )
+    return JobRead.from_model(job, region=settings.default_region)
+
+
+@router.get(
+    "/{job_id}/assignments",
+    response_model=list[JobAssignmentRead],
+    summary="Who has worked on this job",
+    description=(
+        "Every spell of work, oldest first, including the ones that have ended. "
+        "Any signed-in staff member."
+    ),
+    responses={**UNAUTHORISED, **NOT_FOUND},
+)
+async def list_job_assignments(
+    job_id: uuid.UUID, service: JobServiceDep, _: CurrentUser
+) -> list[JobAssignmentRead]:
+    """Return the assignment history for a job."""
+    assignments = await service.assignments(job_id)
+    return [JobAssignmentRead.from_model(assignment) for assignment in assignments]
+
+
+@router.post(
+    "/{job_id}/assign",
+    response_model=JobRead,
+    summary="Put a technician on a job",
+    description=(
+        "Advisors and owners. Does not start the work — the job stays accepted "
+        "until a technician picks it up. Assigning a job that already has "
+        "somebody on it is a reassignment, not an error: the previous spell is "
+        "closed and the history kept."
+    ),
+    responses={**UNAUTHORISED, **FORBIDDEN, **NOT_FOUND, **CONFLICT, **UNPROCESSABLE},
+)
+async def assign_job(
+    job_id: uuid.UUID,
+    payload: JobAssign,
+    service: JobServiceDep,
+    settings: SettingsDep,
+    user: AdvisorOrAbove,
+) -> JobRead:
+    """Assign a technician to a job."""
+    job = await service.assign(
+        job_id,
+        technician_id=payload.technician_id,
+        assigned_by=user,
+        note=payload.note,
+    )
+    return JobRead.from_model(job, region=settings.default_region)
+
+
+@router.post(
+    "/{job_id}/unassign",
+    response_model=JobRead,
+    summary="Take the technician off a job",
+    description=(
+        "Advisors and owners. Returns the job to the workshop queue with nobody "
+        "on it. To hand it to somebody else, assign instead — that keeps the "
+        "handover as one event rather than two."
+    ),
+    responses={**UNAUTHORISED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+async def unassign_job(
+    job_id: uuid.UUID,
+    payload: JobUnassign,
+    service: JobServiceDep,
+    settings: SettingsDep,
+    _: AdvisorOrAbove,
+) -> JobRead:
+    """Remove the current technician from a job."""
+    job = await service.unassign(job_id, note=payload.note)
     return JobRead.from_model(job, region=settings.default_region)

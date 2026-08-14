@@ -21,7 +21,6 @@ from backend.models.job import ALLOWED_TRANSITIONS, Job, JobSource, JobStatus, V
 from backend.models.user import User, UserRole
 from backend.models.vehicle import Vehicle
 from backend.repositories.customer import CustomerRepository
-from backend.repositories.job import JobRepository
 from backend.repositories.vehicle import VehicleRepository
 from backend.schemas.customer import CustomerCreate
 from backend.schemas.job import JobCreate
@@ -37,14 +36,9 @@ JOBS = "/api/v1/jobs"
 
 
 @pytest.fixture
-def service(sqlite_session: AsyncSession, settings: Settings) -> JobService:
-    """Return a job service backed by the in-memory database."""
-    return JobService(
-        jobs=JobRepository(sqlite_session),
-        customers=CustomerRepository(sqlite_session),
-        vehicles=VehicleRepository(sqlite_session),
-        settings=settings,
-    )
+def service(job_service: JobService) -> JobService:
+    """Alias the shared fixture under the name these tests read best with."""
+    return job_service
 
 
 @pytest.fixture

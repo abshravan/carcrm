@@ -22,6 +22,7 @@ from backend.models.kiosk_device import KioskDevice
 from backend.models.user import User, UserRole
 from backend.repositories.customer import CustomerRepository
 from backend.repositories.job import JobRepository
+from backend.repositories.job_assignment import JobAssignmentRepository
 from backend.repositories.kiosk_device import KioskDeviceRepository
 from backend.repositories.refresh_token import RefreshTokenRepository
 from backend.repositories.user import UserRepository
@@ -146,6 +147,10 @@ OwnerOnly = Annotated[User, Depends(require_roles(UserRole.OWNER))]
 ReceptionOrAbove = Annotated[
     User, Depends(require_roles(UserRole.RECEPTION, UserRole.ADVISOR, UserRole.OWNER))
 ]
+# Deciding who works on what is the advisor's job, not reception's. Reception
+# takes a vehicle in; distributing the work across the workshop is a different
+# decision, made by somebody who knows what is on each bench.
+AdvisorOrAbove = Annotated[User, Depends(require_roles(UserRole.ADVISOR, UserRole.OWNER))]
 
 
 def get_customer_service(session: SessionDep, settings: SettingsDep) -> CustomerService:
@@ -174,6 +179,8 @@ def get_job_service(session: SessionDep, settings: SettingsDep) -> JobService:
         jobs=JobRepository(session),
         customers=CustomerRepository(session),
         vehicles=VehicleRepository(session),
+        assignments=JobAssignmentRepository(session),
+        users=UserRepository(session),
         settings=settings,
     )
 

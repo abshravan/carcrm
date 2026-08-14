@@ -4,12 +4,13 @@ A management system for a car body workshop: customers check in at a
 self-service kiosk, reception accepts the job, an advisor assigns a technician,
 and the customer follows progress through to delivery.
 
-**Status: Milestone 6 — reception dashboard.** The front half of the workflow
-runs end to end: a customer walks up to the kiosk, is recognised by phone
-number, picks their vehicle and why it is in, and gets a job number. The request
-appears on reception's dashboard without anyone pressing reload, and reception
-takes it in with one tap — optionally promising a day. Assigning the work to a
-technician is Milestone 7.
+**Status: Milestone 7 — workshop dashboard and assignment.** The workflow now
+runs from the front door to the bench: a customer walks up to the kiosk, is
+recognised by phone number, picks their vehicle and why it is in, and gets a job
+number. The request appears on reception's dashboard without anyone pressing
+reload; reception takes it in, optionally promising a day; and an advisor gives
+it to a technician from the workshop screen, which shows who is free. The
+technician's own screen — and actually starting the work — is Milestone 8.
 
 ---
 
@@ -152,17 +153,23 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 | POST | `/api/v1/kiosk/vehicles` | Kiosk | Customer adds a vehicle |
 | POST | `/api/v1/kiosk/jobs` | Kiosk | Customer books their vehicle in |
 | GET | `/api/v1/jobs` | Any staff | List and search jobs |
-| GET | `/api/v1/jobs/summary` | Any staff | Counts by status, open and overdue totals |
+| GET | `/api/v1/jobs/summary` | Any staff | Counts by status, open, overdue and unassigned |
+| GET | `/api/v1/jobs/technicians` | Any staff | Technicians with their current workload |
 | GET | `/api/v1/jobs/visit-reasons` | Any staff | Selectable reasons |
 | GET | `/api/v1/jobs/by-reference/{ref}` | Any staff | Find by job number |
 | POST | `/api/v1/jobs` | Reception+ | Book a vehicle in |
 | POST | `/api/v1/jobs/{id}/accept` | Reception+ | Take a job in |
 | PATCH | `/api/v1/jobs/{id}/estimate` | Reception+ | Set or clear the promised day |
 | POST | `/api/v1/jobs/{id}/cancel` | Reception+ | Withdraw a job |
+| GET | `/api/v1/jobs/{id}/assignments` | Any staff | Who has worked on it |
+| POST | `/api/v1/jobs/{id}/assign` | Advisor+ | Put a technician on it |
+| POST | `/api/v1/jobs/{id}/unassign` | Advisor+ | Take the technician off it |
 | GET | `/docs` | — | Swagger UI |
 
-"Kiosk" means an enrolled terminal presenting `X-Kiosk-Token`, not a signed-in
-user. See [`docs/api.md`](docs/api.md) for the token model, role rules, how
+"Reception+" is reception, advisor and owner; "Advisor+" is advisor and owner —
+reception takes vehicles in, but deciding who works on what is a different
+judgement. "Kiosk" means an enrolled terminal presenting `X-Kiosk-Token`, not a
+signed-in user. See [`docs/api.md`](docs/api.md) for the token model, role rules, how
 phone numbers and plates are normalised, and what the kiosk deliberately does
 and does not disclose.
 

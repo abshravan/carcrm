@@ -5,7 +5,7 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Six tables, through revision `0007_job_acceptance`.
+Seven tables, through revision `0008_job_assignments`.
 
 ### `users` — staff accounts
 
@@ -187,6 +187,52 @@ All three columns are nullable with no backfill: every job that existed before
 this migration was `requested`, and a `requested` job has by definition not been
 accepted. Null is the correct answer, not a gap.
 
+### `job_assignments` — who is working on what
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK |
+| `job_id` | `uuid` | FK → `jobs.id`, **CASCADE**, indexed |
+| `technician_id` | `uuid` | FK → `users.id`, **RESTRICT**, indexed |
+| `assigned_by_user_id` | `uuid` | FK → `users.id`, SET NULL — the advisor who decided |
+| `assigned_at` | `timestamptz` | When the spell started |
+| `unassigned_at` | `timestamptz` | Null while the technician is still on it |
+| `note` | `text` | "Back from paint", "Sam is off sick" |
+
+**A table, not a column on `jobs`.** A single `assigned_technician_id` would be
+smaller and would lose the previous technician the moment anybody was swapped
+out. Swapping is normal, and Milestone 13 reports on technician workload — a
+question about the past, so the past has to survive.
+
+**`uq_job_assignments_one_active_per_job` is a partial unique index.** Unique
+among the rows where `unassigned_at IS NULL`, which is the only way to say "one
+technician at a time" without forbidding the history this table exists to keep.
+
+It is in the database rather than only in the service on purpose: a reassignment
+is a close followed by an open, and two advisors pressing Assign at the same
+moment would otherwise leave a job with two technicians and no error at all.
+Verified — a direct SQL insert of a second open row is rejected.
+
+**`technician_id` is RESTRICT, unlike the SET NULL used elsewhere for staff.**
+`jobs.created_by_user_id` and `jobs.accepted_by_user_id` are context: a job still
+means something when the receptionist who typed it in has left. This row *is*
+the technician. Nulling it would leave a record saying somebody unspecified
+worked on something, which is worse than no record, and CASCADE would silently
+rewrite a job's history. Deactivating an account is the normal path and is
+untouched by this. Verified — deleting a technician who has worked raises a
+foreign key violation.
+
+**`ck_job_assignments_ended_after_it_started`** stops a spell ending before it
+began. Verified — a direct insert with an earlier `unassigned_at` is rejected.
+
+**`job_id` is CASCADE**, unlike the customer and vehicle on `jobs`. An
+assignment has no meaning without its job, so if a job ever were deleted, its
+assignment rows should go with it rather than dangle.
+
+`unassigned_at` carries the meaning of "current" — it is what the partial index
+keys off, what `Job.active_assignment` filters on, and what the `?assigned=` and
+`?technician_id=` query filters test with `EXISTS`.
+
 ### The target model, for context — the rest is not built yet:
 
 ```mermaid
@@ -208,7 +254,7 @@ erDiagram
 | `customers` | 2 ✅ |
 | `vehicles` | 3 ✅ |
 | `jobs` | 5 ✅ (acceptance 6 ✅) |
-| `job_assignments` | 8 |
+| `job_assignments` | 7 ✅ |
 | `job_status_events` | 9 |
 | `notifications` | 11 |
 | `job_photos` | 14 |

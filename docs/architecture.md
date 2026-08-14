@@ -136,6 +136,33 @@ read `GET /jobs/summary`, because counts are not sensitive and Milestones 7 and
 12 want them — so this is a case where the UI restricts what the API does not.
 That is the right way round; the reverse would be a hole.
 
+### Reads after writes must repopulate
+
+Every write in the service ends by reading the entity back, and the session's
+identity map already holds it from the read the write started with —
+*including its relationships as they were before the write*. `get_loaded` and
+`search` therefore set `populate_existing=True`.
+
+Without it, assigning a technician and returning the job hands back a row that
+still says nobody is on it. No error, no exception, just a stale answer: the
+worst failure mode available, and one only a test that writes and then reads
+will catch.
+
+### History goes in its own table, not a column
+
+Where a fact is "the current X" and the previous X matters, it is a table of
+spells with an `unassigned_at`-style end marker, and "current" is the row where
+that marker is null. `job_assignments` is the first of these; Milestone 9's
+status events will be the second.
+
+The alternative — a foreign key on the parent — is smaller and silently
+destroys the previous value on every change. Reporting is always a question
+about the past, so the past has to survive the present.
+
+Where the invariant is "only one current row", it is enforced by a **partial**
+unique index rather than by the service alone: a handover is a close followed by
+an open, and two concurrent requests would otherwise both succeed.
+
 ## Deferred deliberately
 
 Not built yet, and why: Celery (Milestone 11 — nothing to queue), object storage

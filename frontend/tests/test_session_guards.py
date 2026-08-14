@@ -25,6 +25,7 @@ import pytest
 from frontend import session
 from frontend.pages import home
 from frontend.pages.reception import DASHBOARD_ROLES
+from frontend.pages.workshop import WORKSHOP_ROLES
 
 
 class _Storage:
@@ -153,23 +154,34 @@ class TestRequireRole:
         assert navigation.destination == session.HOME_ROUTE
 
 
-class TestDashboardRoles:
-    """The landing page and the route must agree on who gets the dashboard."""
+class TestScreenRoles:
+    """The landing page and each route must agree on who gets which screen."""
 
-    def test_the_dashboard_is_not_offered_to_technicians(self) -> None:
+    def test_the_reception_dashboard_is_not_offered_to_technicians(self) -> None:
         """The list the route guards on excludes the role it is not written for."""
         assert "technician" not in DASHBOARD_ROLES
         assert set(DASHBOARD_ROLES) == {"reception", "advisor", "owner"}
 
-    def test_home_shares_the_list_rather_than_repeating_it(self) -> None:
-        """The landing page must import the roles, not restate them.
+    def test_the_workshop_is_advisors_and_owners(self) -> None:
+        """Reception takes vehicles in; giving the work out is a different call."""
+        assert set(WORKSHOP_ROLES) == {"advisor", "owner"}
+        assert "reception" not in WORKSHOP_ROLES
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "from frontend.pages.reception import DASHBOARD_ROLES",
+            "from frontend.pages.workshop import WORKSHOP_ROLES",
+        ],
+    )
+    def test_home_imports_each_role_list_rather_than_restating_it(self, statement: str) -> None:
+        """The landing page must import the roles, not keep its own copy.
 
         Two copies drift, and the failure is quiet: a button shown to somebody
         the route turns away bounces straight back to the page it was pressed
-        on. Checking the source is blunt, but the alternative — rendering the
+        on. Reading the source is blunt, but the alternative — rendering the
         landing page — tests NiceGUI rather than this decision.
         """
         source = Path(home.__file__).read_text(encoding="utf-8")
 
-        assert "from frontend.pages.reception import DASHBOARD_ROLES" in source
-        assert '"technician"' not in source
+        assert statement in source

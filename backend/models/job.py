@@ -20,6 +20,7 @@ from backend.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
     from backend.models.customer import Customer
+    from backend.models.job_assignment import JobAssignment
     from backend.models.user import User
     from backend.models.vehicle import Vehicle
 
@@ -80,6 +81,13 @@ class JobSource(enum.StrEnum):
 OPEN_STATUSES: frozenset[JobStatus] = frozenset(
     {JobStatus.REQUESTED, JobStatus.ACCEPTED, JobStatus.IN_PROGRESS, JobStatus.READY}
 )
+
+
+# Jobs a technician can usefully be put on. Narrower than OPEN_STATUSES at both
+# ends: a REQUESTED job has not been taken in, so there is nothing to promise
+# anybody's time to, and a READY one is finished — assigning it would put work
+# on a bench that does not exist.
+ASSIGNABLE_STATUSES: frozenset[JobStatus] = frozenset({JobStatus.ACCEPTED, JobStatus.IN_PROGRESS})
 
 
 # What each status may become. Declared as data rather than scattered through
@@ -171,6 +179,23 @@ class Job(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     created_by: Mapped[User | None] = relationship(lazy="raise", foreign_keys=[created_by_user_id])
     accepted_by: Mapped[User | None] = relationship(
         lazy="raise", foreign_keys=[accepted_by_user_id]
+    )
+
+    # Every spell anybody has spent on this job, oldest first — the history.
+    assignments: Mapped[list[JobAssignment]] = relationship(
+        lazy="raise",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        order_by="JobAssignment.assigned_at",
+    )
+    # The one that is still open, which is what every screen actually asks for.
+    # A filtered view of the same rows rather than a second column: viewonly,
+    # so there is still exactly one way to change who is on a job.
+    active_assignment: Mapped[JobAssignment | None] = relationship(
+        primaryjoin=("and_(Job.id == JobAssignment.job_id, JobAssignment.unassigned_at.is_(None))"),
+        viewonly=True,
+        uselist=False,
+        lazy="raise",
     )
 
     @property

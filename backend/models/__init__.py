@@ -7,6 +7,7 @@ autogenerate, which will then propose dropping its table.
 
 from backend.models.customer import Customer
 from backend.models.job import Job, JobSource, JobStatus, VisitReason
+from backend.models.job_assignment import JobAssignment
 from backend.models.kiosk_device import KioskDevice
 from backend.models.refresh_token import RefreshToken
 from backend.models.user import User, UserRole
@@ -15,6 +16,7 @@ from backend.models.vehicle import Vehicle
 __all__ = [
     "Customer",
     "Job",
+    "JobAssignment",
     "JobSource",
     "JobStatus",
     "KioskDevice",
