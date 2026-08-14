@@ -12,6 +12,7 @@ customer makes no sense and a form would let you try.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from nicegui import ui
@@ -46,6 +47,25 @@ _STATUS_COLOURS = {
     "cancelled": "red",
 }
 
+# One icon per stage, so a timeline is scannable without reading the labels.
+_TIMELINE_ICONS = {
+    "requested": "note_add",
+    "accepted": "how_to_reg",
+    "in_progress": "build",
+    "ready": "check_circle",
+    "delivered": "key",
+    "cancelled": "cancel",
+}
+
+
+def _format_moment(iso: str) -> str:
+    """Render an API timestamp for a human reading a history.
+
+    Kept to the minute: the timeline is read as a story, and a workshop does
+    not care that a job was accepted at 09:14:37.
+    """
+    return datetime.fromisoformat(iso).astimezone(UTC).strftime("%d %b %Y, %H:%M UTC")
+
 
 def register() -> None:
     """Register the ``/jobs`` route."""
@@ -70,6 +90,7 @@ class JobScreen:
         self._total = 0
         self._results: ui.column
         self._summary: ui.label
+        self._filter_buttons: dict[str, ui.button] = {}
 
     def build(self) -> None:
         """Construct the page."""
@@ -94,10 +115,17 @@ class JobScreen:
             ).props("outlined clearable inputmode=search").classes("w-full text-lg mt-4")
 
             with ui.row().classes("gap-2 mt-4"):
-                for option in _FILTERS:
-                    ui.button(option[0], on_click=lambda o=option: self._set_filter(o)).props(
-                        "outline" if option != self._filter else ""
+                # Kept so the selection can be repainted. Building these once
+                # and never touching them again left the chips permanently
+                # showing "Open" while the list obeyed a different filter —
+                # the screen quietly disagreeing with itself.
+                self._filter_buttons = {
+                    option[0]: ui.button(
+                        option[0], on_click=lambda o=option: self._set_filter(o)
                     ).classes("text-base")
+                    for option in _FILTERS
+                }
+            self._paint_filters()
 
     def _build_results_card(self) -> None:
         with ui.card().classes(CARD_CLASSES):
@@ -176,10 +204,17 @@ class JobScreen:
                 if job["accepted_by_name"]:
                     ui.label(f"Accepted by {job['accepted_by_name']}").classes("text-xs opacity-60")
 
-            if self._may_edit and job["status"] not in {"cancelled", "delivered"}:
-                ui.button(icon="cancel", on_click=lambda j=job: self._open_cancel_dialog(j)).props(
-                    "flat round color=negative"
-                ).tooltip("Cancel this job")
+            with ui.row().classes("gap-1"):
+                # The whole story of a job, for whoever is asked "what happened
+                # with this one?" — which is the question this screen exists to
+                # answer and could not, until there was a timeline to show.
+                ui.button(
+                    icon="history", on_click=lambda j=job: self._open_timeline_dialog(j)
+                ).props("flat round").tooltip("What has happened to this job")
+                if self._may_edit and job["status"] not in {"cancelled", "delivered"}:
+                    ui.button(
+                        icon="cancel", on_click=lambda j=job: self._open_cancel_dialog(j)
+                    ).props("flat round color=negative").tooltip("Cancel this job")
 
     # --- Handlers --------------------------------------------------------
 
@@ -191,7 +226,16 @@ class JobScreen:
     async def _set_filter(self, option: tuple[str, tuple[str, ...]]) -> None:
         self._filter = option
         self._offset = 0
+        self._paint_filters()
         await self.reload()
+
+    def _paint_filters(self) -> None:
+        """Show which filter is actually in force."""
+        for label, button in self._filter_buttons.items():
+            if label == self._filter[0]:
+                button.props(remove="outline")
+            else:
+                button.props("outline")
 
     async def _previous(self) -> None:
         if self._offset == 0:
@@ -206,6 +250,50 @@ class JobScreen:
         await self.reload()
 
     # --- Dialogs ---------------------------------------------------------
+
+    def _open_timeline_dialog(self, job: dict[str, Any]) -> None:
+        """Show everything that has happened to a job, oldest first."""
+        with ui.dialog() as dialog, ui.card().classes("w-full max-w-2xl p-6"):
+            ui.label(f"{job['reference']} — history").classes("text-xl font-bold")
+            ui.label(
+                f"{job['vehicle']['registration_display']} · {job['customer']['full_name']}"
+            ).classes("text-base opacity-70 mb-4")
+
+            entries = ui.column().classes("w-full gap-0")
+            with entries:
+                ui.label("Loading…").classes("text-base opacity-60")
+
+            async def load() -> None:
+                """Fetch and render the timeline."""
+                try:
+                    events = await authed_client().get_list(f"/jobs/{job['id']}/timeline")
+                except ApiError as exc:
+                    entries.clear()
+                    with entries:
+                        ui.label(f"Could not load — {exc}").classes("text-red-700 font-semibold")
+                    return
+
+                entries.clear()
+                with entries, ui.timeline(side="right"):
+                    for event in events:
+                        subtitle = _format_moment(event["occurred_at"])
+                        if event["changed_by_name"]:
+                            subtitle = f"{subtitle} · {event['changed_by_name']}"
+                        ui.timeline_entry(
+                            event["note"] or "",
+                            title=event["to_status_label"],
+                            subtitle=subtitle,
+                            icon=_TIMELINE_ICONS.get(event["to_status"], "circle"),
+                            color=_STATUS_COLOURS.get(event["to_status"], "grey"),
+                        )
+
+            with ui.row().classes("w-full justify-end mt-6"):
+                ui.button("Close", on_click=dialog.close).classes(TOUCH_BUTTON_CLASSES).props(
+                    "flat"
+                )
+
+        dialog.open()
+        ui.timer(0.05, load, once=True)
 
     def _open_cancel_dialog(self, job: dict[str, Any]) -> None:
         """Ask why before withdrawing a job."""

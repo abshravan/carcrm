@@ -13,6 +13,7 @@ from backend.models.job import JobSource, JobStatus, VisitReason
 if TYPE_CHECKING:
     from backend.models.job import Job
     from backend.models.job_assignment import JobAssignment
+    from backend.models.job_status_event import JobStatusEvent
 
 DESCRIPTION_MAX_LENGTH = 2000
 
@@ -97,6 +98,12 @@ class JobRead(BaseModel):
         default=None,
         description="When a technician picked it up. Distinct from being assigned it.",
     )
+    ready_at: datetime | None = Field(
+        default=None, description="When the work was finished and the vehicle could be collected."
+    )
+    delivered_at: datetime | None = Field(
+        default=None, description="When the customer took it away."
+    )
     customer: JobCustomerSummary
     vehicle: JobVehicleSummary
     created_by_name: str | None = Field(
@@ -129,6 +136,8 @@ class JobRead(BaseModel):
             assigned_technician_name=assignment.technician.full_name if assignment else None,
             assigned_at=assignment.assigned_at if assignment else None,
             started_at=job.started_at,
+            ready_at=job.ready_at,
+            delivered_at=job.delivered_at,
             customer=JobCustomerSummary.model_validate(job.customer),
             vehicle=JobVehicleSummary(
                 id=job.vehicle.id,
@@ -274,6 +283,58 @@ class JobAssignmentRead(BaseModel):
         )
 
 
+class JobNote(BaseModel):
+    """Payload for a status change that may carry an explanation."""
+
+    note: str | None = Field(
+        default=None,
+        max_length=DESCRIPTION_MAX_LENGTH,
+        description="Optional: 'waiting on a wing mirror', 'collected by the customer's son'.",
+    )
+
+    @field_validator("note")
+    @classmethod
+    def _blank_becomes_null(cls, value: str | None) -> str | None:
+        """Store an empty note as NULL rather than an empty string."""
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+
+class JobStatusEventRead(BaseModel):
+    """One entry in a job's timeline."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    from_status: JobStatus | None = Field(
+        default=None, description="Null on the first entry — a new job came from nowhere."
+    )
+    from_status_label: str | None = None
+    to_status: JobStatus
+    to_status_label: str
+    changed_by_name: str | None = Field(
+        default=None, description="Null when nobody was signed in, e.g. a kiosk booking."
+    )
+    note: str | None
+    occurred_at: datetime
+
+    @classmethod
+    def from_model(cls, event: JobStatusEvent) -> JobStatusEventRead:
+        """Build a response from a ``JobStatusEvent`` with its relations loaded."""
+        return cls(
+            id=event.id,
+            from_status=event.from_status,
+            from_status_label=(JOB_STATUS_LABELS[event.from_status] if event.from_status else None),
+            to_status=event.to_status,
+            to_status_label=JOB_STATUS_LABELS[event.to_status],
+            changed_by_name=event.changed_by.full_name if event.changed_by else None,
+            note=event.note,
+            occurred_at=event.occurred_at,
+        )
+
+
 class TechnicianRead(BaseModel):
     """A technician, with how much work is on their bench."""
 
@@ -303,4 +364,8 @@ class JobSummary(BaseModel):
     unassigned: int = Field(
         default=0,
         description="Jobs ready to be worked on with nobody on them — the workshop's queue.",
+    )
+    ready_for_collection: int = Field(
+        default=0,
+        description="Finished work waiting for the customer — reception's handover queue.",
     )

@@ -23,6 +23,7 @@ from backend.models.user import User, UserRole
 from backend.repositories.customer import CustomerRepository
 from backend.repositories.job import JobRepository
 from backend.repositories.job_assignment import JobAssignmentRepository
+from backend.repositories.job_status_event import JobStatusEventRepository
 from backend.repositories.kiosk_device import KioskDeviceRepository
 from backend.repositories.refresh_token import RefreshTokenRepository
 from backend.repositories.user import UserRepository
@@ -180,6 +181,7 @@ def get_job_service(session: SessionDep, settings: SettingsDep) -> JobService:
         customers=CustomerRepository(session),
         vehicles=VehicleRepository(session),
         assignments=JobAssignmentRepository(session),
+        events=JobStatusEventRepository(session),
         users=UserRepository(session),
         settings=settings,
     )

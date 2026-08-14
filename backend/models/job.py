@@ -21,6 +21,7 @@ from backend.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 if TYPE_CHECKING:
     from backend.models.customer import Customer
     from backend.models.job_assignment import JobAssignment
+    from backend.models.job_status_event import JobStatusEvent
     from backend.models.user import User
     from backend.models.vehicle import Vehicle
 
@@ -172,12 +173,15 @@ class Job(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # and pretending to an hour would be a promise the workshop cannot keep.
     estimated_completion: Mapped[date | None] = mapped_column(Date, nullable=True)
 
-    # --- Work (Milestone 8) ----------------------------------------------
-    # When a technician actually picked up the job, as distinct from when it
-    # was given to them. The gap between accepted_at, assigned_at and this is
-    # exactly what Milestone 13 needs to answer "where does the time go?" —
-    # and none of the three can be reconstructed from the others.
+    # --- Work (Milestones 8 and 9) ---------------------------------------
+    # When each stage actually happened. These are the same facts as the
+    # job_status_events rows, denormalised onto the job: the row answers
+    # "where is this now?" without a join, which every dashboard needs, and
+    # the log answers "how did it get here?", which none of them do. Both are
+    # written by the same service method in one transaction.
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -194,6 +198,13 @@ class Job(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="job",
         cascade="all, delete-orphan",
         order_by="JobAssignment.assigned_at",
+    )
+    # Every status this job has held, oldest first — the timeline.
+    status_events: Mapped[list[JobStatusEvent]] = relationship(
+        lazy="raise",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        order_by="JobStatusEvent.occurred_at",
     )
     # The one that is still open, which is what every screen actually asks for.
     # A filtered view of the same rows rather than a second column: viewonly,

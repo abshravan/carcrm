@@ -845,6 +845,116 @@ the line when two advisors act at the same instant.
 | The portal is technicians only | `test_my_work_is_technicians_only` |
 | No role gets two screens written for someone else | `test_no_role_is_offered_two_screens_written_for_someone_else` |
 
+---
+
+# Milestone 9 — Status updates and the timeline
+
+## Setup
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 331 | `alembic heads` | One head (`0010_job_status_events`) | ✅ |
+| 332 | `upgrade` → `downgrade base` → `upgrade` | 10 / 10 / 10 revisions | ✅ |
+| 333 | `alembic revision --autogenerate` | No drift | ✅ |
+| 334 | `jobs.ready_at`, `jobs.delivered_at` | Present and nullable | ✅ |
+| 335 | Upgrade over existing rows | Backfilled timeline matches each job's real history | ✅ |
+| 336 | The `job_status` enum | Reused, not redefined — no duplicate `CREATE TYPE` | ✅ |
+
+## Finishing the work
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 337 | The assigned technician marks it ready | `200`, status `ready`, `ready_at` set | ✅ |
+| 338 | Another technician marks it ready | `403` "not on your bench" | ✅ |
+| 339 | Marking ready twice | `409` "already ready" | ✅ |
+| 340 | An accepted job (not started) | `409` — work must begin before it can end | ✅ |
+| 341 | A job whose technician was taken off | Anybody may finish it — no bench to compare against | ✅ |
+| 342 | Summary afterwards | `ready_for_collection` goes up, `unassigned` does not | ✅ |
+
+## Handing the vehicle back
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 343 | Reception hands over | `200`, status `delivered`, `delivered_at` set | ✅ |
+| 344 | A technician hands over | `403` — the keys change hands at the counter | ✅ |
+| 345 | Delivering an unfinished job | `409` | ✅ |
+| 346 | Cancelling a delivered job | `409` — that would rewrite history | ✅ |
+| 347 | Booking the same vehicle in again | `201` — delivery frees the plate | ✅ |
+| 348 | The new visit's timeline | One entry, not an appendix to the old one | ✅ |
+
+## The timeline
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 349 | `GET /jobs/{id}/timeline` after a full life | Five entries in order, each chaining onto the last | ✅ |
+| 350 | The first entry | `from_status` null — nothing preceded the customer walking in | ✅ |
+| 351 | Each entry | Names who did it, and carries their note | ✅ |
+| 352 | A kiosk booking | `changed_by_name` null rather than a guess | ✅ |
+| 353 | Cancellation | Reason appears on the job *and* on the timeline entry | ✅ |
+| 354 | The row and the log | `ready_at` etc. are the same instants as the events | ✅ |
+| 355 | Without a token | `401` | ✅ |
+| 356 | Unknown job | `404` | ✅ |
+
+## Technician UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 357 | An in-progress job | Offers "Finished"; no longer offers "Start work" | ✅ |
+| 358 | Press Finished | A confirmation, not a one-tap — says reception will be told | ✅ |
+| 359 | Confirm with a note | Toast; the job leaves the bench | ✅ |
+
+## Reception UI
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 360 | Open `/reception` | A "Ready for collection" queue below the request queue | ✅ |
+| 361 | Each row | Plate, customer and phone number to ring | ✅ |
+| 362 | The tiles | "Ready to collect" count | ✅ |
+| 363 | Press Hand over | Dialog warning the job cannot be reopened | ✅ |
+| 364 | Confirm with a note | Toast; the collection queue empties | ✅ |
+
+## History on the jobs screen
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| 365 | Press the history icon on a row | Dialog titled "J-000NN — history" | ✅ |
+| 366 | The entries | All five stages, in order, each with an icon and colour | ✅ |
+| 367 | Attribution | Names the person who made each change | ✅ |
+| 368 | Notes | Shown against the entry they belong to | ✅ |
+| 369 | A newly created job | One entry, not an empty dialog | ✅ |
+| 370 | Filter chips (regression) | "All" shows as selected once pressed; "Open" stops | ✅ |
+| 371 | Browser console | No JavaScript errors | ✅ |
+
+## Milestone 9 edge and failure cases covered by automated tests
+
+| Case | Test |
+|---|---|
+| `job.status` is assigned in exactly one place | `test_status_is_only_assigned_inside_move` |
+| A whole life leaves five entries | `test_a_whole_life_leaves_a_complete_trail` |
+| Each entry chains onto the last | `test_each_entry_chains_onto_the_last` |
+| The row and the log agree instant for instant | `test_the_row_and_the_log_agree` |
+| Creation has no previous status | `test_creation_has_no_previous_status` |
+| A kiosk booking has no author | `test_a_kiosk_booking_has_no_author` |
+| Each entry names who did it | `test_each_entry_names_who_did_it` |
+| Notes are kept against the entry | `test_notes_are_kept_against_the_entry` |
+| Cancellation records its reason and author | `test_cancellation_records_its_reason_and_its_author` |
+| Cancelling keeps the history before it | `test_a_cancelled_job_keeps_the_history_before_it` |
+| Finishing records when | `test_finishing_records_when` |
+| An accepted job cannot be finished | `test_an_accepted_job_cannot_be_finished` |
+| Finishing twice is refused | `test_finishing_twice_is_rejected` |
+| Another technician cannot finish it | `test_another_technician_cannot_finish_it` |
+| An advisor may finish it | `test_an_advisor_may_finish_it` |
+| A stranded job stays finishable | `test_a_job_whose_technician_left_can_still_be_finished` |
+| A finished job leaves the workshop queue | `test_a_finished_job_leaves_the_workshop_queue` |
+| Handover closes the job | `test_handover_closes_the_job` |
+| An unfinished job cannot be handed over | `test_an_unfinished_job_cannot_be_handed_over` |
+| A delivered job cannot be cancelled | `test_a_delivered_job_cannot_be_cancelled` |
+| The vehicle can come back afterwards | `test_the_vehicle_can_come_back_afterwards` |
+| Each visit has its own timeline | `test_each_visit_has_its_own_timeline` |
+| A technician cannot hand the vehicle back | `test_a_technician_cannot_hand_the_vehicle_back` |
+| The timeline is readable by any staff | `test_the_timeline_is_readable_by_any_staff` |
+| The summary counts work awaiting collection | `test_the_summary_counts_work_awaiting_collection` |
+
 ## Not verified in this environment
 
 `docker compose up` was not executed — no Docker daemon was available in the

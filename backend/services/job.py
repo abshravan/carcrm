@@ -36,10 +36,12 @@ from backend.models.job import (
     VisitReason,
 )
 from backend.models.job_assignment import JobAssignment
+from backend.models.job_status_event import JobStatusEvent
 from backend.models.user import User, UserRole
 from backend.repositories.customer import CustomerRepository
 from backend.repositories.job import JobRepository
 from backend.repositories.job_assignment import JobAssignmentRepository
+from backend.repositories.job_status_event import JobStatusEventRepository
 from backend.repositories.user import UserRepository
 from backend.repositories.vehicle import VehicleRepository
 from backend.schemas.job import (
@@ -72,6 +74,7 @@ class JobService:
         customers: CustomerRepository,
         vehicles: VehicleRepository,
         assignments: JobAssignmentRepository,
+        events: JobStatusEventRepository,
         users: UserRepository,
         settings: Settings,
     ) -> None:
@@ -79,6 +82,7 @@ class JobService:
         self._customers = customers
         self._vehicles = vehicles
         self._assignments = assignments
+        self._events = events
         self._users = users
         self._region = settings.default_region
 
@@ -157,6 +161,10 @@ class JobService:
             created_by_user_id=created_by.id if created_by else None,
         )
         await self._jobs.add(job)
+        # The timeline starts here, with no "from": a job that has just been
+        # created came from nowhere, and inventing a previous status would read
+        # as though something preceded the customer walking in.
+        await self._record(job, from_status=None, to=JobStatus.REQUESTED, by=created_by)
         logger.info(
             "Job created",
             extra={"job_id": str(job.id), "reference": job.reference, "source": source.value},
@@ -211,22 +219,25 @@ class JobService:
             offset=offset,
         )
 
-    async def cancel(self, job_id: uuid.UUID, *, reason: str | None = None) -> Job:
+    async def cancel(
+        self, job_id: uuid.UUID, *, reason: str | None = None, cancelled_by: User | None = None
+    ) -> Job:
         """Withdraw a job.
 
-        Reachable from any live status. Assigning and completing arrive with
-        the screens that do them, in Milestones 7 to 9.
+        Reachable from any live status, including one already being worked on —
+        a customer can change their mind after the wing is off.
 
         Raises:
             NotFoundError: If no such job exists.
             ConflictError: If the job has already been delivered or cancelled.
         """
         job = await self.get(job_id)
-        self._require_transition(job, JobStatus.CANCELLED)
+        tidied = " ".join(reason.split()) if reason else None
 
-        job.status = JobStatus.CANCELLED
-        job.cancellation_reason = " ".join(reason.split()) if reason else None
+        await self._move(job, to=JobStatus.CANCELLED, by=cancelled_by, note=tidied)
+        job.cancellation_reason = tidied
         await self._jobs.save(job)
+
         logger.info("Job cancelled", extra={"job_id": str(job_id), "reference": job.reference})
         return await self.get(job_id)
 
@@ -248,13 +259,11 @@ class JobService:
             ValidationError: If the estimated completion date is in the past.
         """
         job = await self.get(job_id)
-        self._require_transition(job, JobStatus.ACCEPTED)
-
         if estimated_completion is not None:
             self._require_future_date(estimated_completion)
 
-        job.status = JobStatus.ACCEPTED
-        job.accepted_at = datetime.now(UTC)
+        moved_at = await self._move(job, to=JobStatus.ACCEPTED, by=accepted_by)
+        job.accepted_at = moved_at
         job.accepted_by_user_id = accepted_by.id
         if estimated_completion is not None:
             job.estimated_completion = estimated_completion
@@ -311,6 +320,7 @@ class JobService:
             open_total=sum(counts[status] for status in OPEN_STATUSES),
             overdue=overdue,
             unassigned=unassigned,
+            ready_for_collection=counts[JobStatus.READY],
         )
 
     # --- Work ------------------------------------------------------------
@@ -344,8 +354,7 @@ class JobService:
 
         self._require_may_work_on(job, assignment, started_by)
 
-        job.status = JobStatus.IN_PROGRESS
-        job.started_at = datetime.now(UTC)
+        job.started_at = await self._move(job, to=JobStatus.IN_PROGRESS, by=started_by)
         await self._jobs.save(job)
         logger.info(
             "Job started",
@@ -356,6 +365,69 @@ class JobService:
             },
         )
         return await self.get(job_id)
+
+    async def mark_ready(
+        self, job_id: uuid.UUID, *, finished_by: User, note: str | None = None
+    ) -> Job:
+        """Record that the work is done and the vehicle can be collected.
+
+        The technician's last action on a job. Handing the keys over is
+        reception's, and a separate step: a car can sit finished for days
+        before anybody comes for it, and telling a customer it was "delivered"
+        the moment the polish went on would be a lie they would find out about
+        in the car park.
+
+        Raises:
+            NotFoundError: If no such job exists.
+            ConflictError: If the job is not in progress.
+            PermissionDeniedError: If a technician tries to finish somebody
+                else's job.
+        """
+        job = await self.get(job_id)
+        self._require_transition(job, JobStatus.READY)
+
+        assignment = await self._assignments.active_for_job(job_id)
+        if assignment is not None:
+            # Only checkable when somebody is on it. A job whose technician was
+            # taken off mid-repair is still in progress and still has to be
+            # finishable, by whoever picks it up.
+            self._require_may_work_on(job, assignment, finished_by)
+
+        job.ready_at = await self._move(job, to=JobStatus.READY, by=finished_by, note=note)
+        await self._jobs.save(job)
+
+        logger.info("Job ready", extra={"job_id": str(job_id), "reference": job.reference})
+        return await self.get(job_id)
+
+    async def deliver(
+        self, job_id: uuid.UUID, *, delivered_by: User, note: str | None = None
+    ) -> Job:
+        """Record that the customer has taken the vehicle away.
+
+        The end of the job. Nothing follows it — a delivered job cannot even be
+        cancelled, because that would rewrite history rather than withdraw a
+        request.
+
+        Raises:
+            NotFoundError: If no such job exists.
+            ConflictError: If the job is not ready for collection.
+        """
+        job = await self.get(job_id)
+
+        job.delivered_at = await self._move(job, to=JobStatus.DELIVERED, by=delivered_by, note=note)
+        await self._jobs.save(job)
+
+        logger.info("Job delivered", extra={"job_id": str(job_id), "reference": job.reference})
+        return await self.get(job_id)
+
+    async def timeline(self, job_id: uuid.UUID) -> list[JobStatusEvent]:
+        """Return every status this job has held, oldest first.
+
+        Raises:
+            NotFoundError: If no such job exists.
+        """
+        await self.get(job_id)
+        return await self._events.timeline_for_job(job_id)
 
     async def assigned_to(
         self,
@@ -569,6 +641,56 @@ class JobService:
         raise ConflictError(msg, details={"job_id": str(job.id), "status": job.status.value})
 
     # --- Internals -------------------------------------------------------
+
+    async def _move(
+        self,
+        job: Job,
+        *,
+        to: JobStatus,
+        by: User | None,
+        note: str | None = None,
+    ) -> datetime:
+        """Change a job's status, guarding the transition and logging it.
+
+        The only place ``job.status`` is ever assigned. That is the point: a
+        status change and its timeline entry are one operation, so no future
+        milestone can add a transition and forget the history — the way to move
+        a job is this method, and this method always records.
+
+        Returns:
+            The moment the change happened, so the caller can stamp the
+            matching column on the job with exactly the same value rather than
+            a second, slightly later ``now()``.
+        """
+        self._require_transition(job, to)
+
+        occurred_at = datetime.now(UTC)
+        previous = job.status
+        job.status = to
+        await self._record(job, from_status=previous, to=to, by=by, note=note, at=occurred_at)
+        return occurred_at
+
+    async def _record(
+        self,
+        job: Job,
+        *,
+        from_status: JobStatus | None,
+        to: JobStatus,
+        by: User | None,
+        note: str | None = None,
+        at: datetime | None = None,
+    ) -> None:
+        """Append one entry to a job's timeline."""
+        await self._events.add(
+            JobStatusEvent(
+                job_id=job.id,
+                from_status=from_status,
+                to_status=to,
+                changed_by_user_id=by.id if by else None,
+                note=note,
+                occurred_at=at or datetime.now(UTC),
+            )
+        )
 
     @staticmethod
     def _require_transition(job: Job, to: JobStatus) -> None:

@@ -62,12 +62,17 @@ class ReceptionScreen:
         self._tiles: ui.row
         self._queue: ui.column
         self._queue_heading: ui.label
+        self._collection: ui.column
+        self._collection_heading: ui.label
         self._updated: ui.label
 
     def build(self) -> None:
         """Construct the page and start the refresh timer."""
         self._build_tiles()
         self._build_queue()
+        # Below the request queue on purpose: a customer standing at the counter
+        # waiting to be booked in outranks one who has not arrived yet.
+        self._build_collection()
         ui.timer(0.1, self.reload, once=True)
         ui.timer(_REFRESH_SECONDS, self.reload)
 
@@ -79,6 +84,14 @@ class ReceptionScreen:
                 ui.label("Today").classes("text-2xl font-bold")
                 self._updated = ui.label("").classes("text-xs opacity-60")
             self._tiles = ui.row().classes("w-full gap-4 mt-4 flex-wrap")
+
+    def _build_collection(self) -> None:
+        with ui.card().classes(CARD_CLASSES):
+            self._collection_heading = ui.label("Ready for collection").classes(
+                "text-2xl font-bold"
+            )
+            ui.label("Finished work waiting for the customer.").classes("text-sm opacity-60")
+            self._collection = ui.column().classes("w-full gap-2 mt-4")
 
     def _build_queue(self) -> None:
         with ui.card().classes(CARD_CLASSES):
@@ -97,6 +110,7 @@ class ReceptionScreen:
         try:
             summary = await client.get("/jobs/summary")
             queue = await client.get(f"/jobs?status=requested&limit={_QUEUE_LIMIT}")
+            collection = await client.get(f"/jobs?status=ready&limit={_QUEUE_LIMIT}")
         except ApiError as exc:
             self._queue.clear()
             with self._queue:
@@ -105,6 +119,7 @@ class ReceptionScreen:
 
         self._render_tiles(summary)
         self._render_queue(queue["items"], queue["meta"]["total"])
+        self._render_collection(collection["items"], collection["meta"]["total"])
         self._updated.set_text(f"Updated {datetime.now(UTC).strftime('%H:%M:%S')} UTC")
 
     def _render_tiles(self, summary: dict[str, Any]) -> None:
@@ -116,7 +131,7 @@ class ReceptionScreen:
             ("Awaiting you", summary["awaiting_reception"], "orange"),
             ("Accepted", by_status["accepted"]["count"], "blue"),
             ("In progress", by_status["in_progress"]["count"], "purple"),
-            ("Ready", by_status["ready"]["count"], "green"),
+            ("Ready to collect", by_status["ready"]["count"], "green"),
             ("Open in total", summary["open_total"], "grey"),
         ]
         # Overdue only earns a tile when there is something to worry about;
@@ -152,6 +167,41 @@ class ReceptionScreen:
                 ui.label(f"…and {total - len(items)} more on the jobs screen.").classes(
                     "text-sm opacity-60 mt-2"
                 )
+
+    def _render_collection(self, items: list[dict[str, Any]], total: int) -> None:
+        """Draw the finished work waiting to be handed back."""
+        self._collection.clear()
+        self._collection_heading.set_text(
+            "Ready for collection" if not total else f"Ready for collection ({total})"
+        )
+
+        if not items:
+            with self._collection:
+                ui.label("Nothing waiting to be collected.").classes("text-base opacity-70 py-2")
+            return
+
+        with self._collection:
+            for job in items:
+                self._render_collectable(job)
+            if total > len(items):
+                ui.label(f"…and {total - len(items)} more on the jobs screen.").classes(
+                    "text-sm opacity-60 mt-2"
+                )
+
+    def _render_collectable(self, job: dict[str, Any]) -> None:
+        """Render one finished job with its handover action."""
+        with ui.card().classes("w-full p-4 flex-row items-center justify-between"):
+            with ui.column().classes("gap-1"):
+                ui.label(job["reference"]).classes("text-lg font-bold font-mono")
+                ui.label(
+                    f"{job['vehicle']['registration_display']} · {job['vehicle']['description']}"
+                ).classes("text-base")
+                ui.label(f"{job['customer']['full_name']} — {job['customer']['phone']}").classes(
+                    "text-sm opacity-80"
+                )
+            ui.button(
+                "Hand over", icon="key", on_click=lambda j=job: self._open_handover_dialog(j)
+            ).classes(TOUCH_BUTTON_CLASSES).props("color=positive")
 
     def _render_request(self, job: dict[str, Any]) -> None:
         """Render one waiting request with its accept action."""
@@ -227,6 +277,56 @@ class ReceptionScreen:
                     "outline"
                 )
                 ui.button("Accept", icon="check", on_click=confirm).classes(TOUCH_BUTTON_CLASSES)
+
+        dialog.open()
+
+    # --- Handing over ----------------------------------------------------
+
+    def _open_handover_dialog(self, job: dict[str, Any]) -> None:
+        """Confirm the customer has taken the vehicle away.
+
+        Confirmed rather than one-tap because it is the last thing that ever
+        happens to a job: there is no transition out of delivered, so an
+        accidental press cannot be undone from any screen.
+        """
+        with ui.dialog() as dialog, ui.card().classes("w-full max-w-lg p-6"):
+            ui.label(f"Hand over {job['reference']}?").classes("text-xl font-bold mb-2")
+            ui.label(
+                f"{job['vehicle']['registration_display']} — {job['customer']['full_name']}"
+            ).classes("text-base opacity-70")
+            ui.label(job["customer"]["phone"]).classes("text-base opacity-70 mb-4")
+            ui.label("This closes the job. It cannot be reopened.").classes(
+                "text-sm opacity-60 mb-2"
+            )
+
+            note = (
+                ui.input("Note (optional)")
+                .props('outlined placeholder="Collected by the customer\'s son"')
+                .classes("w-full text-lg")
+            )
+            error = ui.label("").classes("text-red-700 font-semibold mt-3").style("display: none")
+
+            async def confirm() -> None:
+                """Record the handover."""
+                try:
+                    await authed_client().post(
+                        f"/jobs/{job['id']}/deliver", {"note": note.value or None}
+                    )
+                except ApiError as exc:
+                    error.set_text(str(exc))
+                    error.style("display: block")
+                    return
+                dialog.close()
+                ui.notify(f"{job['reference']} handed over", type="positive")
+                await self.reload()
+
+            with ui.row().classes("w-full justify-end gap-2 mt-6"):
+                ui.button("Not yet", on_click=dialog.close).classes(TOUCH_BUTTON_CLASSES).props(
+                    "outline"
+                )
+                ui.button("Hand over", icon="key", on_click=confirm).classes(
+                    TOUCH_BUTTON_CLASSES
+                ).props("color=positive")
 
         dialog.open()
 

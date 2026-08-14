@@ -270,6 +270,9 @@ both are covered by tests.
 | POST | `/jobs/{id}/assign` | Advisor+ | Put a technician on it |
 | POST | `/jobs/{id}/unassign` | Advisor+ | Take the technician off it |
 | POST | `/jobs/{id}/start` | Assignee, advisor+ | Start work on it |
+| POST | `/jobs/{id}/ready` | Assignee, advisor+ | Mark the work finished |
+| POST | `/jobs/{id}/deliver` | Reception+ | Hand the vehicle back |
+| GET | `/jobs/{id}/timeline` | Any staff | Every status it has held |
 | POST | `/jobs/{id}/accept` | Reception+ | Take a job in, optionally promising a day |
 | PATCH | `/jobs/{id}/estimate` | Reception+ | Set or clear the estimated completion date |
 | GET | `/kiosk/visit-reasons` | Kiosk | The same list, for the terminal |
@@ -324,9 +327,8 @@ each may become is declared as a table in the model and enforced by one guard:
 | `delivered` | — |
 | `cancelled` | — |
 
-Milestone 8 implements creation, acceptance, starting and cancellation.
-Assignment is orthogonal to the lifecycle — it moves no status of its own,
-but starting requires it. Starting work,
+Every transition in the table is implemented. Assignment is orthogonal to the
+lifecycle — it moves no status of its own — but starting requires it. Starting work,
 finishing it and handing the vehicle back arrive with the screens that do them.
 A delivered job cannot be cancelled — that would rewrite history rather than
 withdraw a request.
@@ -414,6 +416,55 @@ technician whose hands are full. Reception cannot, the same split as assignment.
 Because the rule depends on *which* job, it lives in the service rather than in
 a route guard: the route cannot know who is on a job without loading it.
 
+### Finishing and handing back
+
+Two steps, not one. `POST /jobs/{id}/ready` says the work is done;
+`POST /jobs/{id}/deliver` says the customer has taken the car away. A vehicle
+can sit finished for days before anybody comes for it, and telling a customer it
+was "delivered" the moment the polish went on is a lie they discover in the car
+park.
+
+Both take an optional note, which lands on the timeline entry:
+
+```json
+{ "note": "Collected by the customer's son" }
+```
+
+**Finishing follows the same row-level rule as starting** — the assigned
+technician, or an advisor or owner. With one exception: a job whose technician
+was taken off mid-repair has no bench to compare against, so anybody may finish
+it. Otherwise a stranded car would be unfinishable.
+
+**Handing over is reception, advisors and owners.** The keys change hands at the
+counter, so a technician gets `403`.
+
+Delivery is terminal. Nothing transitions out of it — a delivered job cannot
+even be cancelled, because that would rewrite history rather than withdraw a
+request. It does free the vehicle, so the same car can be booked in again as a
+new job with its own timeline.
+
+### The timeline
+
+`GET /jobs/{id}/timeline` returns every status the job has held, oldest first:
+
+```json
+[
+  { "from_status": null, "to_status": "requested", "to_status_label": "Awaiting reception",
+    "changed_by_name": "Rita Reception", "note": null, "occurred_at": "..." }
+]
+```
+
+`from_status` is null on the first entry only — a job that has just been created
+came from nowhere, and inventing a previous status would read as though
+something preceded the customer walking in. `changed_by_name` is null when
+nobody was signed in, which is what a kiosk booking looks like.
+
+Every status change writes one of these. Not by convention: `JobService._move`
+is the only code that assigns `job.status`, and it always appends an entry, so a
+transition without a history entry is unreachable rather than merely unlikely.
+
+Readable by any signed-in member of staff.
+
 ### My bench
 
 `GET /jobs/mine` returns the jobs currently assigned to the caller, defaulting
@@ -448,9 +499,10 @@ handed out is unusable.
 
 `GET /jobs/summary` returns every status with its count — including the zeroes,
 so a dashboard can lay out fixed tiles — alongside `awaiting_reception`,
-`open_total` (everything not delivered or cancelled), `overdue`, and
-`unassigned` — assignable jobs with nobody on them, which is the workshop's
-queue rather than reception's.
+`open_total` (everything not delivered or cancelled), `overdue`,
+`unassigned` — assignable jobs with nobody on them, the workshop's queue rather
+than reception's — and `ready_for_collection`, which is reception's handover
+queue.
 
 Readable by any signed-in member of staff. The counts are not sensitive, and the
 workshop and owner dashboards both want them.

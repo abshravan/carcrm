@@ -178,6 +178,22 @@ The tell is the error message. A role rule can only say "your role does not
 permit this"; a row rule can say "J-00042 is not on your bench", which is the
 sentence the person actually needs.
 
+### Make the invariant structural, not a rule people remember
+
+`JobService._move` is the only code that assigns `job.status`, and it always
+appends a `job_status_events` row. The alternative — "remember to log the
+transition" — survives exactly as long as the person who wrote it, and its
+failure is invisible: the job is in the right state, the timeline is simply
+missing a step nobody looks for until a customer asks.
+
+Where an invariant like this exists, the goal is to make violating it require
+deleting code rather than forgetting to add it. When even that is not possible,
+the fallback is a test that reads the source, which is what pins this one:
+`job.status` may appear on the left of an assignment exactly once in the module.
+
+Blunt, and it will need updating if the service is ever split. That is the point
+— it fails loudly at the moment somebody changes the shape of the guarantee.
+
 ## Deferred deliberately
 
 Not built yet, and why: Celery (Milestone 11 — nothing to queue), object storage

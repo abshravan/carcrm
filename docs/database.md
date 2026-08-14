@@ -5,7 +5,7 @@ Schema changes are made only through Alembic migrations.
 
 ## Current schema
 
-Seven tables, through revision `0009_job_started`.
+Eight tables, through revision `0010_job_status_events`.
 
 ### `users` — staff accounts
 
@@ -143,6 +143,8 @@ that gives a visit a lasting identity.
 | `accepted_by_user_id` | `uuid` | FK → `users.id`, **SET NULL**; who took it in |
 | `estimated_completion` | `date` | The day promised to the customer; nullable |
 | `started_at` | `timestamptz` | When a technician picked it up; null until then |
+| `ready_at` | `timestamptz` | When the work was finished |
+| `delivered_at` | `timestamptz` | When the customer took it away |
 | `cancellation_reason` | `text` | Why it was withdrawn |
 
 **Why a sequence.** Job numbers are spoken between staff, so a job needs a
@@ -180,12 +182,19 @@ the job twice it can no longer answer "when did we take this in?". Same for
 `accepted_by_user_id` against `created_by_user_id` — the person who typed the
 booking in is often not the person answerable for it.
 
-**Three timestamps, not one.** `accepted_at` (reception took the vehicle in),
-the assignment's `assigned_at` (an advisor gave it to somebody) and `started_at`
-(a technician picked it up) are routinely days apart, and none can be
-reconstructed from the others. A job accepted Monday, assigned Tuesday and
-started Thursday has three different answers to "when did this begin?" —
-Milestone 13 asks where the time goes, so each is recorded as it happens.
+**A timestamp per stage, not one.** `accepted_at`, the assignment's
+`assigned_at`, `started_at`, `ready_at` and `delivered_at` are routinely days
+apart, and none can be reconstructed from the others. A job accepted Monday,
+assigned Tuesday and started Thursday has three different answers to "when did
+this begin?" — Milestone 13 asks where the time goes, so each is recorded as it
+happens.
+
+These are the same facts as the `job_status_events` rows, denormalised. That is
+real duplication and it is deliberate: the row answers "where is this now?"
+without a join, which every dashboard needs, and the log answers "how did it get
+here?", which none of them do. Both are written by `JobService._move` inside one
+transaction, so they cannot drift without a bug, and a test compares them
+instant for instant.
 
 **Why `estimated_completion` is a `date`.** The answer to "when will it be
 ready?" is a day. Storing a timestamp would invite the UI to show an hour, and
@@ -241,6 +250,43 @@ assignment rows should go with it rather than dangle.
 keys off, what `Job.active_assignment` filters on, and what the `?assigned=` and
 `?technician_id=` query filters test with `EXISTS`.
 
+### `job_status_events` — the lifecycle as a history
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK |
+| `job_id` | `uuid` | FK → `jobs.id`, **CASCADE** |
+| `from_status` | `job_status` enum | Null on the first entry only |
+| `to_status` | `job_status` enum | |
+| `changed_by_user_id` | `uuid` | FK → `users.id`, SET NULL; null for kiosk bookings |
+| `note` | `text` | "Waiting on a wing mirror", "Collected by the customer's son" |
+| `occurred_at` | `timestamptz` | When it happened |
+
+Composite index on `(job_id, occurred_at)`: every read of this table is "the
+history of one job, in order".
+
+**`from_status` is nullable, and only for creation.** A job that has just been
+created came from nowhere; inventing a previous status would make the timeline
+read as though something preceded the customer walking in.
+
+**`occurred_at` rather than leaning on `created_at`.** They are equal today, but
+`created_at` is infrastructure — anything that ever rewrote a row would move it
+— and this column is the timeline's actual subject.
+
+**SET NULL on the author, unlike `job_assignments.technician_id`.** An
+assignment row *is* the technician and means nothing without them. A status
+event still says something useful when the person who did it has left: the
+workshop did move the job, on that date.
+
+**The enum type is reused, not redefined.** `job_status` was created by `0006`
+for `jobs.status`. The migration references it with `postgresql.ENUM(...,
+create_type=False)` — the generic `sa.Enum` ignores that flag and emits a second
+`CREATE TYPE`, which fails.
+
+Rows are only ever written by `JobService._move`, which is also the only code
+that assigns `job.status`. That is what makes the history complete rather than
+best-effort.
+
 ### The target model, for context — the rest is not built yet:
 
 ```mermaid
@@ -263,7 +309,7 @@ erDiagram
 | `vehicles` | 3 ✅ |
 | `jobs` | 5 ✅ (acceptance 6 ✅) |
 | `job_assignments` | 7 ✅ |
-| `job_status_events` | 9 |
+| `job_status_events` | 9 ✅ |
 | `notifications` | 11 |
 | `job_photos` | 14 |
 

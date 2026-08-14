@@ -4,14 +4,15 @@ A management system for a car body workshop: customers check in at a
 self-service kiosk, reception accepts the job, an advisor assigns a technician,
 and the customer follows progress through to delivery.
 
-**Status: Milestone 8 — technician portal.** The workflow runs from the front
-door to work starting: a customer walks up to the kiosk, is recognised by phone
-number, picks their vehicle and why it is in, and gets a job number. The request
-appears on reception's dashboard without anyone pressing reload; reception takes
-it in, optionally promising a day; an advisor gives it to a technician from the
-workshop screen, which shows who is free; and the technician sees it on their
-own bench and starts it. Finishing the work and handing the vehicle back is
-Milestone 9.
+**Status: Milestone 9 — status updates.** The core workflow now runs end to
+end. A customer walks up to the kiosk, is recognised by phone number, picks
+their vehicle and why it is in, and gets a job number. The request appears on
+reception's dashboard without anyone pressing reload; reception takes it in,
+optionally promising a day; an advisor gives it to a technician from the
+workshop screen, which shows who is free; the technician sees it on their own
+bench, starts it and marks it finished; and reception hands the keys back. Every
+step is recorded, so any job can show exactly what happened to it and when.
+Showing that history to the customer is Milestone 10.
 
 ---
 
@@ -167,6 +168,9 @@ only on the one beneath it, and nothing beneath `routers/` imports FastAPI.
 | POST | `/api/v1/jobs/{id}/assign` | Advisor+ | Put a technician on it |
 | POST | `/api/v1/jobs/{id}/unassign` | Advisor+ | Take the technician off it |
 | POST | `/api/v1/jobs/{id}/start` | Assignee, advisor+ | Start work on it |
+| POST | `/api/v1/jobs/{id}/ready` | Assignee, advisor+ | Mark the work finished |
+| POST | `/api/v1/jobs/{id}/deliver` | Reception+ | Hand the vehicle back |
+| GET | `/api/v1/jobs/{id}/timeline` | Any staff | Every status it has held |
 | GET | `/docs` | — | Swagger UI |
 
 "Reception+" is reception, advisor and owner; "Advisor+" is advisor and owner —

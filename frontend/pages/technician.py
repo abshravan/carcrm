@@ -135,6 +135,9 @@ class TechnicianScreen:
                     if job["description"]:
                         ui.label(job["description"]).classes("text-base opacity-80 italic max-w-xl")
 
+                # One control per card, and it is always the next thing to do.
+                # A bench screen offering three choices is a bench screen
+                # nobody reads.
                 if not in_progress:
                     ui.button(
                         "Start work",
@@ -142,9 +145,11 @@ class TechnicianScreen:
                         on_click=lambda j=job: self._start(j),
                     ).classes(f"{TOUCH_BUTTON_CLASSES} text-xl")
                 else:
-                    with ui.column().classes("items-center gap-1"):
-                        ui.icon("build_circle", size="3rem").classes("text-purple-700")
-                        ui.label("Under way").classes("text-sm opacity-70")
+                    ui.button(
+                        "Finished",
+                        icon="check_circle",
+                        on_click=lambda j=job: self._open_finish_dialog(j),
+                    ).classes(f"{TOUCH_BUTTON_CLASSES} text-xl").props("color=positive")
 
     async def _start(self, job: dict[str, Any]) -> None:
         """Mark a job as being worked on."""
@@ -155,6 +160,53 @@ class TechnicianScreen:
             return
         ui.notify(f"Started {job['reference']}", type="positive")
         await self.reload()
+
+    def _open_finish_dialog(self, job: dict[str, Any]) -> None:
+        """Confirm the work is done, optionally saying something about it.
+
+        Confirmed rather than one-tap, unlike starting. Starting a job by
+        accident costs nothing; telling reception a car is ready when it is
+        still in the booth means somebody rings a customer who then turns up.
+        """
+        with ui.dialog() as dialog, ui.card().classes("w-full max-w-lg p-6"):
+            ui.label(f"Finished {job['reference']}?").classes("text-2xl font-bold mb-2")
+            ui.label(job["vehicle"]["registration_display"]).classes(
+                "text-xl font-bold tracking-wide"
+            )
+            ui.label("Reception will be told it is ready for collection.").classes(
+                "text-base opacity-70 mb-4"
+            )
+
+            note = (
+                ui.input("Anything to pass on? (optional)")
+                .props('outlined placeholder="Blended into the wing"')
+                .classes("w-full text-lg")
+            )
+            error = ui.label("").classes("text-red-700 font-semibold mt-3").style("display: none")
+
+            async def confirm() -> None:
+                """Mark the job ready."""
+                try:
+                    await authed_client().post(
+                        f"/jobs/{job['id']}/ready", {"note": note.value or None}
+                    )
+                except ApiError as exc:
+                    error.set_text(str(exc))
+                    error.style("display: block")
+                    return
+                dialog.close()
+                ui.notify(f"{job['reference']} is ready for collection", type="positive")
+                await self.reload()
+
+            with ui.row().classes("w-full justify-end gap-2 mt-6"):
+                ui.button("Not yet", on_click=dialog.close).classes(TOUCH_BUTTON_CLASSES).props(
+                    "outline"
+                )
+                ui.button("Finished", icon="check_circle", on_click=confirm).classes(
+                    TOUCH_BUTTON_CLASSES
+                ).props("color=positive")
+
+        dialog.open()
 
 
 def _due_badge(estimated_completion: str | None) -> None:

@@ -32,6 +32,7 @@ from backend.models.user import UserRole
 from backend.repositories.customer import CustomerRepository
 from backend.repositories.job import JobRepository
 from backend.repositories.job_assignment import JobAssignmentRepository
+from backend.repositories.job_status_event import JobStatusEventRepository
 from backend.repositories.kiosk_device import KioskDeviceRepository
 from backend.repositories.refresh_token import RefreshTokenRepository
 from backend.repositories.user import UserRepository
@@ -132,6 +133,7 @@ async def _enrol_kiosk(name: str, location: str | None) -> int:
                     customers=CustomerRepository(session),
                     vehicles=VehicleRepository(session),
                     assignments=JobAssignmentRepository(session),
+                    events=JobStatusEventRepository(session),
                     users=UserRepository(session),
                     settings=settings,
                 ),

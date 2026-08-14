@@ -25,6 +25,7 @@ from backend.models.user import User, UserRole
 from backend.repositories.customer import CustomerRepository
 from backend.repositories.job import JobRepository
 from backend.repositories.job_assignment import JobAssignmentRepository
+from backend.repositories.job_status_event import JobStatusEventRepository
 from backend.repositories.user import UserRepository
 from backend.repositories.vehicle import VehicleRepository
 from backend.services.job import JobService
@@ -177,6 +178,7 @@ def job_service(sqlite_session: AsyncSession, settings: Settings) -> JobService:
         customers=CustomerRepository(sqlite_session),
         vehicles=VehicleRepository(sqlite_session),
         assignments=JobAssignmentRepository(sqlite_session),
+        events=JobStatusEventRepository(sqlite_session),
         users=UserRepository(sqlite_session),
         settings=settings,
     )

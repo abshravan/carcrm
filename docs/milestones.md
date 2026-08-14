@@ -14,7 +14,7 @@ before the milestone that needs it.
 | 6 | Reception dashboard | ✅ Complete |
 | 7 | Workshop dashboard and assignment | ✅ Complete |
 | 8 | Technician portal | ✅ Complete |
-| 9 | Status updates | ⬜ Not started |
+| 9 | Status updates | ✅ Complete |
 | 10 | Customer tracking portal | ⬜ Not started |
 | 11 | Notifications | ⬜ Not started |
 | 12 | Owner dashboard | ⬜ Not started |
@@ -579,6 +579,95 @@ job stays `in_progress` until Milestone 9 gives somebody a way to finish it.
   completion timestamp, which arrives with Milestone 9.
 - A job left `in_progress` when its technician is taken off shows on the
   workshop queue as unassigned, which is correct but unexplained on screen.
+- The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
+  still open.
+
+## Milestone 9 — Status updates and the timeline
+
+**Delivered**
+
+- `job_status_events` and `jobs.ready_at` / `delivered_at`, revision
+  `0010_job_status_events`, with a partial backfill
+- `POST /jobs/{id}/ready` and `POST /jobs/{id}/deliver` — the last two
+  transitions, so the lifecycle is now complete end to end
+- `GET /jobs/{id}/timeline`
+- `ready_for_collection` on the summary
+- Technician portal: Finished, behind a confirmation
+- Reception dashboard: a collection queue and Hand over
+- Jobs screen: a history dialog on every row
+- 586 tests, 4 skipped
+
+**Design decisions**
+
+*One method assigns `job.status`, and it always writes an event.* Every
+transition goes through `JobService._move`, which guards it, sets the status and
+appends to the timeline. A status change without a history entry is not
+unlikely, it is unreachable — and a test reads the source to keep it that way,
+so the milestone that adds a transition and forgets the log fails immediately
+rather than shipping a gap nobody notices until the timeline is read.
+
+*`_move` returns the instant it happened.* Callers stamp `accepted_at`,
+`started_at`, `ready_at` and `delivered_at` with exactly that value, not a
+second `now()` a few microseconds later. Two clocks for one event is how a
+timeline and a row start disagreeing.
+
+*The stage timestamps duplicate the events, deliberately.* The row answers
+"where is this now?" without a join, which every dashboard query needs; the log
+answers "how did it get here?", which none of them do. Both are written in one
+transaction by the same method, so drift needs a bug — and there is a test that
+compares them instant for instant.
+
+*Ready and delivered are two steps, not one.* A car can sit finished for days
+before anybody comes for it. Telling a customer it was "delivered" the moment
+the polish went on is a lie they discover in the car park.
+
+*Finishing is the technician's, handover is reception's.* Same row-level rule as
+starting for the first, plain role guard for the second: the keys change hands at
+the counter. A job whose technician was taken off mid-repair can still be
+finished by whoever picks it up — the bench rule only applies when there is a
+bench to compare against, or a stranded car becomes unfinishable.
+
+*Both are confirmed rather than one-tap, unlike starting.* Starting by accident
+costs nothing. Telling reception a car is ready when it is still in the booth
+means somebody rings a customer who then turns up; and delivery is terminal —
+nothing transitions out of it, so a mis-tap cannot be undone from any screen.
+
+*The backfill is partial and says so.* Creation, acceptance and start can be
+reconstructed from columns that already exist. Nothing anywhere records *when* a
+job was cancelled, so those events are written at `updated_at` and carry a note
+saying they were reconstructed. A timeline that quietly invents times is worse
+than one that admits where it came from.
+
+*The migration uses the dialect-specific `postgresql.ENUM`.* `job_status`
+already exists from `0006`, and the generic `sa.Enum` ignores `create_type=False`
+and emits a second `CREATE TYPE`, which fails. Migrations only ever run against
+PostgreSQL — the unit tests build SQLite from the models — so the dialect type
+is safe here.
+
+**Bug found and fixed while building this**
+
+The jobs screen's filter chips were built once and never repainted, so pressing
+"All" filtered the list but left "Open" looking selected — the screen quietly
+disagreeing with itself. Present since Milestone 5; noticed while driving the
+history dialog, and fixed by keeping the buttons and repainting on change.
+
+**Deliberately excluded**
+
+Customer-facing tracking (Milestone 10), notifications (11), live push instead
+of polling (11), photos against timeline entries (14). The timeline exists and
+is shown to staff; showing it to a customer needs a public URL and a token,
+which is Milestone 10's whole subject.
+
+**Known gaps**
+
+- No free-text progress notes between transitions. A technician can say
+  something when finishing, but not "waiting on a wing mirror" on Tuesday. That
+  wants either a note-only event or a comments table.
+- Nothing walks a job back. A job marked ready by mistake stays ready; the
+  lifecycle has no reverse edges, and adding them means deciding what a reversal
+  does to the timeline.
+- No duration reporting yet, though every timestamp it needs now exists —
+  Milestone 13.
 - The Milestone 1 login rate-limit gap and the kiosk idle-timeout gap are both
   still open.
 

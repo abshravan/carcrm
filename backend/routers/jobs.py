@@ -27,7 +27,9 @@ from backend.schemas.job import (
     JobCancel,
     JobCreate,
     JobEstimateUpdate,
+    JobNote,
     JobRead,
+    JobStatusEventRead,
     JobSummary,
     JobUnassign,
     TechnicianRead,
@@ -237,10 +239,10 @@ async def cancel_job(
     payload: JobCancel,
     service: JobServiceDep,
     settings: SettingsDep,
-    _: ReceptionOrAbove,
+    user: ReceptionOrAbove,
 ) -> JobRead:
     """Cancel a job."""
-    job = await service.cancel(job_id, reason=payload.reason)
+    job = await service.cancel(job_id, reason=payload.reason, cancelled_by=user)
     return JobRead.from_model(job, region=settings.default_region)
 
 
@@ -314,6 +316,70 @@ async def start_job(
     """Move a job into progress."""
     job = await service.start(job_id, started_by=user)
     return JobRead.from_model(job, region=settings.default_region)
+
+
+@router.post(
+    "/{job_id}/ready",
+    response_model=JobRead,
+    summary="Mark the work finished",
+    description=(
+        "The assigned technician, or an advisor or owner. Moves an in-progress "
+        "job to ready for collection. Handing the keys over is a separate step "
+        "— a vehicle can sit finished for days before anyone comes for it."
+    ),
+    responses={**UNAUTHORISED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+async def mark_job_ready(
+    job_id: uuid.UUID,
+    payload: JobNote,
+    service: JobServiceDep,
+    settings: SettingsDep,
+    user: CurrentUser,
+) -> JobRead:
+    """Mark a job ready for collection."""
+    job = await service.mark_ready(job_id, finished_by=user, note=payload.note)
+    return JobRead.from_model(job, region=settings.default_region)
+
+
+@router.post(
+    "/{job_id}/deliver",
+    response_model=JobRead,
+    summary="Hand the vehicle back",
+    description=(
+        "Reception, advisors and owners — whoever is at the counter when the "
+        "customer arrives. The end of the job: nothing follows it, and a "
+        "delivered job cannot even be cancelled."
+    ),
+    responses={**UNAUTHORISED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+async def deliver_job(
+    job_id: uuid.UUID,
+    payload: JobNote,
+    service: JobServiceDep,
+    settings: SettingsDep,
+    user: ReceptionOrAbove,
+) -> JobRead:
+    """Record the handover."""
+    job = await service.deliver(job_id, delivered_by=user, note=payload.note)
+    return JobRead.from_model(job, region=settings.default_region)
+
+
+@router.get(
+    "/{job_id}/timeline",
+    response_model=list[JobStatusEventRead],
+    summary="Everything that has happened to this job",
+    description=(
+        "Every status the job has held, oldest first, with who moved it and "
+        "any note they left. Any signed-in staff member."
+    ),
+    responses={**UNAUTHORISED, **NOT_FOUND},
+)
+async def job_timeline(
+    job_id: uuid.UUID, service: JobServiceDep, _: CurrentUser
+) -> list[JobStatusEventRead]:
+    """Return a job's status history."""
+    events = await service.timeline(job_id)
+    return [JobStatusEventRead.from_model(event) for event in events]
 
 
 @router.get(
