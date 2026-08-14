@@ -13,8 +13,16 @@ VALID_SECRET = "a-test-signing-key-long-enough-to-pass"
 
 
 def _settings(**overrides: object) -> Settings:
-    """Build settings with a valid secret plus any overrides."""
-    return Settings(jwt_secret_key=VALID_SECRET, **overrides)  # type: ignore[arg-type]
+    """Build settings with a valid secret plus any overrides.
+
+    ``_env_file=None`` because these tests assert what the *defaults* are, and
+    Settings otherwise reads whatever ``.env`` happens to be sitting in the
+    working directory. Without it the suite passed on a clean checkout and
+    failed the moment anyone ran ``scripts/setup.sh`` — which writes a ``.env``
+    with ``CARCRM_DEBUG=true`` — so the first thing a new contributor did after
+    following the README broke a test that had nothing to do with them.
+    """
+    return Settings(jwt_secret_key=VALID_SECRET, _env_file=None, **overrides)  # type: ignore[arg-type]
 
 
 def test_defaults_are_safe_for_local_development() -> None:

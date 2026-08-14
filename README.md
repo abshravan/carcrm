@@ -35,7 +35,49 @@ to. Telling them without being asked — by SMS or email — is Milestone 11.
 
 ---
 
-## Quick start — Docker
+## Quick start (Linux/macOS)
+
+```bash
+./scripts/setup.sh     # virtualenv, .env with generated secrets, database, demo data
+./scripts/run.sh       # API + UI, Ctrl-C stops both
+```
+
+`setup.sh` prints five staff accounts, one shared password, a kiosk token and a
+customer tracking link. It is safe to run twice: it creates what is missing and
+leaves what is there — in particular it never overwrites an existing `.env`,
+which holds secrets the database was migrated against.
+
+| Service | URL |
+|---|---|
+| Staff screens | http://localhost:8080 |
+| Customer kiosk | http://localhost:8080/kiosk |
+| API docs (Swagger) | http://localhost:8000/docs |
+| API | http://localhost:8000 |
+| PostgreSQL | `localhost:5432` |
+
+| Flag | Effect |
+|---|---|
+| `--no-demo` | Set up an empty database; you create the first account yourself |
+| `--reset` | Drop every table first. **Deletes all data** |
+
+It uses Docker for PostgreSQL when the daemon is running, and otherwise a
+PostgreSQL already installed on the machine — telling you exactly which role and
+database to create if it cannot log in. `./scripts/run.sh api`, `ui`, or
+`--reload` narrow what it starts.
+
+### What the demo data contains
+
+Every screen in this system is a queue of something, and an empty queue teaches
+you nothing. So `setup.sh` builds a workshop mid-week: one job at each stage —
+waiting at the counter, waiting from the kiosk, accepted, assigned, in progress,
+overdue, ready to collect, collected, cancelled — spread across two technicians,
+plus the customers and vehicles they belong to.
+
+Seeding **refuses to run** unless `CARCRM_ENVIRONMENT` is `local` or `test`. It
+writes accounts sharing one password and invents customer records; that is fine
+on a laptop and nowhere else, and the check is not overridable by a flag.
+
+## Quick start — Docker Compose
 
 ```bash
 cp .env.example .env
@@ -47,16 +89,14 @@ make up            # docker compose up --build
 make owner         # create the first owner account
 ```
 
-| Service | URL |
-|---|---|
-| API | http://localhost:8000 |
-| API docs (Swagger) | http://localhost:8000/docs |
-| UI | http://localhost:8080 |
-| PostgreSQL | `localhost:5432` |
-
 `make down` stops everything and removes the database volume.
 
-## Quick start — local
+> **Untested.** No Docker daemon has been available in this project's
+> development environment, so the Compose path is written from the
+> configuration and has never actually been run. `scripts/setup.sh` and the
+> native PostgreSQL path are what has been verified.
+
+## Quick start — by hand
 
 ```bash
 cp .env.example .env
@@ -78,6 +118,7 @@ python -m backend.cli create-user --email owner@example.com \
     --full-name "Workshop Owner" --role owner      # prompts for the password
 python -m backend.cli list-users
 python -m backend.cli purge-expired-tokens
+python -m backend.cli seed-demo                    # local only — see above
 ```
 
 Roles: `owner`, `advisor`, `reception`, `technician`.
@@ -128,6 +169,7 @@ frontend/         NiceGUI app (own process, talks to the API over HTTP)
   tests/          The page guards — the screens themselves are driven in a browser
 docker/           Dockerfiles
 docs/             Architecture, database and API documentation
+scripts/          setup.sh and run.sh — a fresh clone to a clickable app
 ```
 
 Request flow: `router → service → repository → database`. Each layer depends

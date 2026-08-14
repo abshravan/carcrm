@@ -1,9 +1,41 @@
 # Manual test checklist
 
 Run after a fresh clone. Every step below was executed and passed during
-Milestone 0 development; the result column records what was observed.
+development; the result column records what was observed.
 
 ## Setup
+
+```bash
+./scripts/setup.sh          # add --reset to start from an empty database
+./scripts/run.sh
+```
+
+`setup.sh` ends by printing the five staff accounts, the shared password, a
+kiosk token and a customer tracking link — the four things every checklist below
+needs. It seeds a workshop mid-week: one job at each stage, so no screen in this
+document is empty when you first reach it.
+
+The manual steps are written against that data. Where one says "a job awaiting
+reception", `J-00005` and `J-00006` are already there; "a job on a bench" is
+`J-00002` and `J-00003`; "ready to collect" is `J-00001`; `J-00003` is the
+overdue one.
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| S1 | `./scripts/setup.sh` on a fresh clone | Creates `.venv`, `.env` and the schema, ends with "Ready" | ✅ |
+| S2 | Run it a second time | Says `.env` already exists and leaves it alone; nothing breaks | ✅ |
+| S3 | The two secrets in `.env` | Freshly generated, 48 bytes, not the placeholder from `.env.example` | ✅ |
+| S4 | `./scripts/setup.sh --reset` | Warns it is dropping every table, then rebuilds and reseeds | ✅ |
+| S5 | `./scripts/setup.sh --no-demo` | Skips seeding and prints the `create-user` command instead | ✅ |
+| S6 | Sign in as each of the five printed accounts | All five work, each landing on its own role's screens | ✅ |
+| S7 | Open `/kiosk` without exporting anything | Already enrolled — setup wrote the token to `.env` | ✅ |
+| S8 | Type `07712000101` at the kiosk | "Hello, Priya" with AB12 CDE offered | ✅ |
+| S9 | Open the printed tracking link in a signed-out browser | The customer's page for `J-00001`, no sign-in | ✅ |
+| S10 | `./scripts/run.sh` with something already on port 8000 | Refuses with "Port 8000 is already in use", exit 1 | ✅ |
+| S11 | Ctrl-C `./scripts/run.sh` | Both processes stop; ports free for the next run | ✅ |
+| S12 | `CARCRM_ENVIRONMENT=production python -m backend.cli seed-demo` | Refuses: "Refusing to seed demo data" | ✅ |
+
+Alternatively, by hand:
 
 ```bash
 cp .env.example .env

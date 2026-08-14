@@ -11,6 +11,7 @@ Usage::
     python -m backend.cli list-users
     python -m backend.cli purge-expired-tokens
     python -m backend.cli enrol-kiosk --name "Reception tablet"
+    python -m backend.cli seed-demo
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError as PydanticValidationError
 
+from backend import demo
 from backend.core.config import get_settings
 from backend.core.exceptions import AppError
 from backend.core.logging import configure_logging
@@ -157,6 +159,50 @@ async def _enrol_kiosk(name: str, location: str | None) -> int:
     return 0
 
 
+async def _seed_demo(password: str | None) -> int:
+    """Populate a local database with a workshop mid-week. Returns an exit code."""
+    settings = get_settings()
+    try:
+        demo.require_safe_environment(settings)
+    except demo.UnsafeEnvironmentError as exc:
+        print(str(exc), file=sys.stderr)  # noqa: T201
+        return 1
+
+    database = Database(settings)
+    try:
+        async for session in database.session():
+            result = await demo.seed(session, settings, password=password)
+
+            print()  # noqa: T201
+            print("Demo data ready.")  # noqa: T201
+            print()  # noqa: T201
+            print("  Sign in at http://localhost:8080 with any of these:")  # noqa: T201
+            for person in result.staff:
+                print(f"    {person.email:<32} {person.role.value:<12} {person.full_name}")  # noqa: T201
+            print()  # noqa: T201
+            print(f"  Password for all of them:  {result.password}")  # noqa: T201
+
+            if result.kiosk_token:
+                print()  # noqa: T201
+                print("  Kiosk terminal — export this, then open /kiosk:")  # noqa: T201
+                print(f"    CARCRM_UI_KIOSK_TOKEN={result.kiosk_token}")  # noqa: T201
+
+            if result.jobs:
+                print()  # noqa: T201
+                print("  Jobs, one at each stage:")  # noqa: T201
+                for line in result.jobs:
+                    print(f"    {line}")  # noqa: T201
+
+            if result.tracking_url_path:
+                print()  # noqa: T201
+                print("  A customer tracking link (no sign-in needed):")  # noqa: T201
+                print(f"    http://localhost:8080{result.tracking_url_path}")  # noqa: T201
+            print()  # noqa: T201
+    finally:
+        await database.dispose()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the argument parser for the CLI."""
     parser = argparse.ArgumentParser(prog="python -m backend.cli", description=__doc__)
@@ -174,6 +220,18 @@ def build_parser() -> argparse.ArgumentParser:
     kiosk = subparsers.add_parser("enrol-kiosk", help="Enrol a kiosk terminal")
     kiosk.add_argument("--name", required=True, help="How staff will recognise this terminal")
     kiosk.add_argument("--location", help="Where it stands, e.g. 'Reception desk'")
+
+    seed = subparsers.add_parser(
+        "seed-demo",
+        help="Fill a local database with staff, customers and jobs at every stage",
+    )
+    seed.add_argument(
+        "--password",
+        help=(
+            "Shared password for the demo accounts. Generated and printed when "
+            "omitted, which is the safer default."
+        ),
+    )
 
     subparsers.add_parser("list-users", help="List staff accounts")
     subparsers.add_parser("purge-expired-tokens", help="Delete expired refresh tokens")
@@ -193,6 +251,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_purge_expired_tokens())
     if args.command == "enrol-kiosk":
         return asyncio.run(_enrol_kiosk(args.name, args.location))
+    if args.command == "seed-demo":
+        return asyncio.run(_seed_demo(args.password))
 
     return 1  # pragma: no cover - argparse rejects unknown commands first
 
