@@ -65,6 +65,43 @@ PostgreSQL already installed on the machine — telling you exactly which role a
 database to create if it cannot log in. `./scripts/run.sh api`, `ui`, or
 `--reload` narrow what it starts.
 
+## Quick start (Windows)
+
+```bat
+scripts\setup.cmd
+scripts\run.cmd
+```
+
+Same behaviour, same output, same flags — spelled the PowerShell way:
+
+| Linux/macOS | Windows |
+|---|---|
+| `./scripts/setup.sh --reset` | `scripts\setup.cmd -Reset` |
+| `./scripts/setup.sh --no-demo` | `scripts\setup.cmd -NoDemo` |
+| `./scripts/run.sh api` | `scripts\run.cmd -What Api` |
+| `./scripts/run.sh --reload` | `scripts\run.cmd -Reload` |
+
+The `.cmd` files are two-line wrappers around `setup.ps1` and `run.ps1`. **Use
+them.** A default Windows install refuses to run a `.ps1` at all — "running
+scripts is disabled on this system" — and the wrapper passes
+`-ExecutionPolicy Bypass` for that one process, changing nothing on the machine.
+To call the scripts directly:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Reset
+```
+
+They work on the Windows PowerShell that ships with Windows (5.1) and on
+PowerShell 7, and use Docker Desktop for PostgreSQL when it is running. If it
+is not, they look for a native install — including under
+`C:\Program Files\PostgreSQL\*\bin`, which the standard installer does not add
+to `PATH`.
+
+Install Python from [python.org](https://www.python.org/downloads/) and **tick
+"Add python.exe to PATH"**. The Microsoft Store stub named `python.exe` is not
+an interpreter — it opens the Store — and the script detects and skips it rather
+than failing later with something baffling.
+
 ### What the demo data contains
 
 Every screen in this system is a queue of something, and an empty queue teaches
@@ -169,7 +206,7 @@ frontend/         NiceGUI app (own process, talks to the API over HTTP)
   tests/          The page guards — the screens themselves are driven in a browser
 docker/           Dockerfiles
 docs/             Architecture, database and API documentation
-scripts/          setup.sh and run.sh — a fresh clone to a clickable app
+scripts/          setup + run, as shell scripts and as PowerShell
 ```
 
 Request flow: `router → service → repository → database`. Each layer depends

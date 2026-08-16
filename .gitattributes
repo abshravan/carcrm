@@ -1,0 +1,22 @@
+# Line endings are pinned per file type rather than left to each machine's
+# core.autocrlf, because both directions of getting it wrong are silent-ish
+# failures that look like bugs in the scripts themselves.
+
+* text=auto
+
+# cmd.exe misparses batch files with LF-only endings — `if (...)` blocks and
+# `exit /b` in particular — and the error it gives points nowhere useful.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# The mirror image: a shell script checked out with CRLF fails as
+# "/usr/bin/env: 'bash\r': No such file or directory", which matters as soon as
+# anyone opens the same clone under WSL.
+*.sh text eol=lf
+
+# PowerShell reads either, so these are normalised to LF like everything else.
+*.ps1 text
+
+# Alembic and pytest do not care, but a diff full of line-ending churn does.
+*.py text eol=lf
+*.md text eol=lf

@@ -35,6 +35,42 @@ overdue one.
 | S11 | Ctrl-C `./scripts/run.sh` | Both processes stop; ports free for the next run | ✅ |
 | S12 | `CARCRM_ENVIRONMENT=production python -m backend.cli seed-demo` | Refuses: "Refusing to seed demo data" | ✅ |
 
+### On Windows
+
+```bat
+scripts\setup.cmd
+scripts\run.cmd
+```
+
+`scripts\setup.ps1` and `scripts\run.ps1` are the same steps in PowerShell;
+the `.cmd` wrappers exist so the execution policy does not stop you before you
+have started. Everything from S1 to S12 applies, with `-Reset`, `-NoDemo`,
+`-What Api` and `-Reload` in place of the long flags.
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| W1 | Both scripts under `[Parser]::ParseFile` | No syntax errors | ✅ |
+| W2 | `setup.ps1` on an existing install | Same output as the shell script, exit 0 | ✅ |
+| W3 | `setup.ps1 -Reset` with no `.env` | Generates both secrets, drops, migrates, seeds | ✅ |
+| W4 | The `.env` it writes | UTF-8 **with no BOM**; `Settings()` loads it | ✅ |
+| W5 | `CARCRM_CORS_ORIGINS` after that write | Parses as `['http://localhost:8080']`, quotes intact | ✅ |
+| W6 | The kiosk token | Written into `.env` by the seeding step | ✅ |
+| W7 | `run.ps1` | API and UI both answer 200, kiosk 200 | ✅ |
+| W8 | `run.ps1` with port 8000 taken | "Port 8000 is already in use", exit 1 | ✅ |
+| W9 | `run.ps1` with port 8080 taken | Same, **and the API it just started is killed** | ✅ |
+| W10 | Ctrl-C | "Stopped."; both ports free afterwards | ✅ |
+| W11 | Stop PostgreSQL, run `setup.ps1` | Names the service to start rather than failing obscurely | ✅ |
+
+**W1–W11 were executed on PowerShell 7.4.6 running on Linux, not on Windows.**
+No Windows machine has been available to this project. The logic, the
+`$LASTEXITCODE` checks, the BOM-free `.env` write, the port guard and the
+teardown are therefore genuinely exercised; the parts that only exist on
+Windows are not. Specifically **unverified**: the `.cmd` wrappers, the `py`
+launcher and Microsoft Store stub detection, `taskkill /T`, the
+`C:\Program Files\PostgreSQL\*\bin` lookup, Docker Desktop, and Windows
+PowerShell 5.1 itself (the scripts avoid 7-only syntax, but that has been
+checked by reading, not by running).
+
 Alternatively, by hand:
 
 ```bash
@@ -1110,3 +1146,8 @@ development container. The stack was instead verified with PostgreSQL 16
 running natively, the API under uvicorn, and the UI under NiceGUI, all on the
 host. The Dockerfiles and compose file are therefore **unverified** and should
 be exercised before Milestone 15.
+
+No Windows machine was available either. `scripts/setup.ps1` and
+`scripts/run.ps1` were run on PowerShell 7.4.6 under Linux, which exercises all
+of their logic but none of the Windows-only branches; the `.cmd` wrappers were
+not run at all. See W1–W11 above for exactly what that does and does not cover.
