@@ -35,6 +35,25 @@ overdue one.
 | S11 | Ctrl-C `./scripts/run.sh` | Both processes stop; ports free for the next run | ✅ |
 | S12 | `CARCRM_ENVIRONMENT=production python -m backend.cli seed-demo` | Refuses: "Refusing to seed demo data" | ✅ |
 
+### The kiosk terminal drifting out of enrolment
+
+Reported from real use: typing a phone number at the kiosk answered "This
+terminal is not authorised". The token in `.env` no longer matched any terminal
+on the server — the database had been rebuilt since it was issued.
+
+| # | Step | Expected | Observed |
+|---|---|---|---|
+| K1 | Put a token in `.env` that matches no terminal, open `/kiosk` | Keypad renders — the terminal *looks* configured | ✅ |
+| K2 | Type a number and press Continue | Whole-screen staff panel, not red text under the keypad | ✅ |
+| K3 | The panel | Names the fix (`./scripts/setup.sh`) and says to restart after | ✅ |
+| K4 | `python -m backend.cli kiosk-status` | Exit 1, "matches no terminal on this server" | ✅ |
+| K5 | Run `./scripts/setup.sh` again | Re-enrols and updates `.env` automatically | ✅ |
+| K6 | Restart, type `07712000101` | "Hello, Priya" — working again | ✅ |
+| K7 | Run setup twice more | "Enrolled, and its token is valid"; no churn | ✅ |
+| K8 | Revoke the terminal `.env` points at | Panel heading becomes "This terminal has been revoked" | ✅ |
+| K9 | `kiosk-status` with nothing exported | Reads `.env` rather than reporting "not enrolled" | ✅ |
+| K10 | The same, under `setup.ps1` | Detects and re-enrols identically; `.env` stays BOM-free | ✅ |
+
 ### On Windows
 
 ```bat

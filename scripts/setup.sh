@@ -146,6 +146,16 @@ info "Schema is up to date"
 
 # --- Demo data ------------------------------------------------------------
 
+write_kiosk_token() {
+    local token="$1"
+    if grep -q '^CARCRM_UI_KIOSK_TOKEN=' .env; then
+        sed -i "s|^CARCRM_UI_KIOSK_TOKEN=.*|CARCRM_UI_KIOSK_TOKEN=${token}|" .env
+    else
+        printf 'CARCRM_UI_KIOSK_TOKEN=%s\n' "$token" >> .env
+    fi
+    export CARCRM_UI_KIOSK_TOKEN="$token"
+}
+
 if [[ "$WANT_DEMO" == "1" ]]; then
     step "Creating demo data"
     # Prints the accounts, the password, the kiosk token and a tracking link.
@@ -161,16 +171,12 @@ if [[ "$WANT_DEMO" == "1" ]]; then
     printf '%s\n' "$seed_output" | grep -v "^20[0-9][0-9]-" || true
 
     # The kiosk reads its token from the environment, so without this the
-    # terminal answers 403 and the first thing anyone tries looks broken. The
+    # terminal answers 401 and the first thing anyone tries looks broken. The
     # token is shown once at enrolment; writing it here is the only chance.
     # .env is gitignored, which is why a secret may be written to it at all.
     kiosk_token="$(printf '%s\n' "$seed_output" | sed -n 's/^ *CARCRM_UI_KIOSK_TOKEN=//p' | head -1)"
     if [[ -n "$kiosk_token" ]]; then
-        if grep -q '^CARCRM_UI_KIOSK_TOKEN=' .env; then
-            sed -i "s|^CARCRM_UI_KIOSK_TOKEN=.*|CARCRM_UI_KIOSK_TOKEN=${kiosk_token}|" .env
-        else
-            printf 'CARCRM_UI_KIOSK_TOKEN=%s\n' "$kiosk_token" >> .env
-        fi
+        write_kiosk_token "$kiosk_token"
         info "Wrote the kiosk token to .env, so /kiosk works without any further setup"
     fi
 else
@@ -178,6 +184,40 @@ else
     info "Create the first account yourself with:"
     info "  .venv/bin/python -m backend.cli create-user \\"
     info "      --email you@example.com --full-name 'Your Name' --role owner"
+fi
+
+# --- The kiosk terminal ---------------------------------------------------
+
+# Runs whatever happened above, because the token in .env and the terminals in
+# the database drift apart in ways nothing so far would notice:
+#
+#   * seeding is skipped on a re-run, so it re-prints no token, while the
+#     database may since have been rebuilt underneath the old one;
+#   * --no-demo enrols nothing at all, leaving a token from a previous run;
+#   * `docker compose down` removes the volume, and the next run migrates a
+#     fresh database that has never heard of the terminal.
+#
+# Every one of those ends the same way: the kiosk renders its keypad, the
+# customer types their number, and the API answers "This terminal is not
+# authorised" — a message aimed at nobody who can act on it. Cheaper to check
+# it here, every time, than to debug it from the counter.
+step "Checking the kiosk terminal"
+
+if "$VENV_PY" -m backend.cli kiosk-status >/dev/null 2>&1; then
+    info "Enrolled, and its token is valid"
+else
+    warn "The token in .env does not match any terminal on this server — re-enrolling"
+    if ! enrol_output="$("$VENV_PY" -m backend.cli enrol-kiosk --name 'Reception tablet' --location 'Front desk' 2>&1)"; then
+        printf '%s\n' "$enrol_output" >&2
+        die "Could not enrol a kiosk terminal. The output above says why."
+    fi
+    new_token="$(printf '%s\n' "$enrol_output" | grep -o 'kiosk_[A-Za-z0-9_-]*' | head -1)"
+    if [[ -z "$new_token" ]]; then
+        printf '%s\n' "$enrol_output" >&2
+        die "Enrolled a terminal but could not read its token from the output above."
+    fi
+    write_kiosk_token "$new_token"
+    info "Enrolled a new terminal and updated .env"
 fi
 
 # --- Done -----------------------------------------------------------------

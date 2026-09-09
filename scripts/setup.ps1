@@ -334,6 +334,18 @@ Write-Info 'Schema is up to date'
 
 # --- Demo data ------------------------------------------------------------
 
+function Write-KioskToken {
+    param([Parameter(Mandatory = $true)][string]$Token)
+    $lines = Get-Content -LiteralPath '.env'
+    if ($lines | Where-Object { $_ -match '^CARCRM_UI_KIOSK_TOKEN=' }) {
+        $lines = $lines -replace '^CARCRM_UI_KIOSK_TOKEN=.*', "CARCRM_UI_KIOSK_TOKEN=$Token"
+    } else {
+        $lines = $lines + "CARCRM_UI_KIOSK_TOKEN=$Token"
+    }
+    Write-EnvFile -Lines $lines
+    [Environment]::SetEnvironmentVariable('CARCRM_UI_KIOSK_TOKEN', $Token, 'Process')
+}
+
 if (-not $NoDemo) {
     Write-Step 'Creating demo data'
     # Prints the accounts, the password, the kiosk token and a tracking link.
@@ -351,14 +363,7 @@ if (-not $NoDemo) {
     # .env is gitignored, which is why a secret may be written to it at all.
     $tokenLine = $seed | Where-Object { $_ -match 'CARCRM_UI_KIOSK_TOKEN=' } | Select-Object -First 1
     if ($tokenLine) {
-        $kioskToken = ($tokenLine -replace '^.*CARCRM_UI_KIOSK_TOKEN=', '').Trim()
-        $envLines = Get-Content -LiteralPath '.env'
-        if ($envLines | Where-Object { $_ -match '^CARCRM_UI_KIOSK_TOKEN=' }) {
-            $envLines = $envLines -replace '^CARCRM_UI_KIOSK_TOKEN=.*', "CARCRM_UI_KIOSK_TOKEN=$kioskToken"
-        } else {
-            $envLines = $envLines + "CARCRM_UI_KIOSK_TOKEN=$kioskToken"
-        }
-        Write-EnvFile -Lines $envLines
+        Write-KioskToken -Token ($tokenLine -replace '^.*CARCRM_UI_KIOSK_TOKEN=', '').Trim()
         Write-Info 'Wrote the kiosk token to .env, so /kiosk works without any further setup'
     }
 } else {
@@ -366,6 +371,37 @@ if (-not $NoDemo) {
     Write-Info 'Create the first account yourself with:'
     Write-Info "  $VenvPython -m backend.cli create-user ``"
     Write-Info "      --email you@example.com --full-name 'Your Name' --role owner"
+}
+
+# --- The kiosk terminal ---------------------------------------------------
+
+# Runs whatever happened above, because the token in .env and the terminals in
+# the database drift apart in ways nothing so far would notice: seeding is
+# skipped on a re-run so it re-prints no token; -NoDemo enrols nothing at all;
+# and a rebuilt database has never heard of the terminal. Each ends with the
+# kiosk drawing its keypad and then refusing the customer who types into it.
+Write-Step 'Checking the kiosk terminal'
+
+Invoke-Tool -Exe $VenvPython -Arguments @('-m', 'backend.cli', 'kiosk-status') | Out-Null
+if ($script:LastToolExit -eq 0) {
+    Write-Info 'Enrolled, and its token is valid'
+} else {
+    Write-Warn 'The token in .env does not match any terminal on this server — re-enrolling'
+    $enrol = Invoke-Tool -Exe $VenvPython -Arguments @(
+        '-m', 'backend.cli', 'enrol-kiosk', '--name', 'Reception tablet', '--location', 'Front desk'
+    )
+    if ($script:LastToolExit -ne 0) {
+        $enrol | ForEach-Object { Write-Host $_ }
+        Stop-WithError 'Could not enrol a kiosk terminal. The output above says why.'
+    }
+
+    $match = [regex]::Match(($enrol -join "`n"), 'kiosk_[A-Za-z0-9_-]+')
+    if (-not $match.Success) {
+        $enrol | ForEach-Object { Write-Host $_ }
+        Stop-WithError 'Enrolled a terminal but could not read its token from the output above.'
+    }
+    Write-KioskToken -Token $match.Value
+    Write-Info 'Enrolled a new terminal and updated .env'
 }
 
 # --- Done -----------------------------------------------------------------

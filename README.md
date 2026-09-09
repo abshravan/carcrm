@@ -171,6 +171,23 @@ and open `/kiosk`. Without the token that page explains what is missing rather
 than failing. Revoke a lost tablet from `POST /api/v1/kiosk/devices/{id}/revoke`
 — it stops working on its next request.
 
+Put the token in `.env` rather than exporting it into a shell. A real
+environment variable takes precedence over `.env`, so an exported copy outlives
+the next database reset and silently shadows the correct value — the kiosk then
+turns customers away with a token that looks right in the file.
+
+**If the kiosk says "This terminal is not authorised":** its token no longer
+matches any terminal on the server, usually because the database was reset or
+rebuilt after the token was issued. Check with:
+
+```bash
+python -m backend.cli kiosk-status
+```
+
+`scripts/setup.sh` (and `scripts\setup.cmd`) run that on every invocation and
+re-enrol the terminal automatically when it fails, so running setup again is the
+fix. The token is read once at startup, so restart the application afterwards.
+
 ### Customer tracking links
 
 Booking a vehicle in mints a link the customer follows with no sign-in. At the

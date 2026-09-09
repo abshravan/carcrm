@@ -42,6 +42,11 @@ _PANEL_CLASSES = "w-full max-w-2xl p-10 rounded-3xl shadow-lg bg-white"
 # still typing, and offering a Continue button would just invite an error.
 _MIN_DIGITS = 7
 
+# The API's code for "I do not recognise this terminal", covering both an
+# unknown token and a revoked one. Matched on the code rather than the message
+# so the wording can change without silently disabling the handling.
+_DEVICE_NOT_AUTHORISED = "device_not_authorised"
+
 
 class Step(Enum):
     """Where the customer is in the flow."""
@@ -77,6 +82,7 @@ class KioskScreen:
         token = settings.kiosk_token.get_secret_value() if settings.kiosk_token else None
         self._client = ApiClient(settings, device_token=token)
         self._configured = bool(token)
+        self._rejected: str | None = None
 
         self._step = Step.PHONE
         self._digits = ""
@@ -103,6 +109,24 @@ class KioskScreen:
 
         self._render()
 
+    def _is_device_rejected(self, exc: ApiError) -> bool:
+        """Switch to the staff panel if the server disowned this terminal.
+
+        Returns:
+            True when the error was about the terminal rather than the input,
+            in which case the screen has already been redrawn and the caller
+            should simply return. Every step checks this, because the token is
+            sent with every request and can be rejected at any of them — a
+            database rebuilt midway through a customer's visit rejects the
+            vehicle step just as readily as the first one.
+        """
+        if exc.code != _DEVICE_NOT_AUTHORISED:
+            return False
+        logger.error("Kiosk token rejected by the API: %s", exc)
+        self._rejected = str(exc)
+        self._render()
+        return True
+
     def _restart(self) -> None:
         """Forget this customer entirely and go back to the first question."""
         self._step = Step.PHONE
@@ -120,6 +144,9 @@ class KioskScreen:
         with self._body:
             if not self._configured:
                 self._render_unconfigured()
+                return
+            if self._rejected is not None:
+                self._render_rejected()
                 return
             match self._step:
                 case Step.PHONE:
@@ -145,6 +172,41 @@ class KioskScreen:
                 "An owner needs to enrol it and set CARCRM_UI_KIOSK_TOKEN. "
                 "Run: python -m backend.cli enrol-kiosk --name '…'"
             ).classes("text-lg")
+
+    def _render_rejected(self) -> None:
+        """Explain a rejected token to staff, and stop pestering the customer.
+
+        A configured terminal whose token the server will not accept used to
+        surface as "This terminal is not authorised" in small red text under the
+        keypad — addressed to a customer, who can do nothing about it, and who
+        would reasonably keep retyping their number. It is a staff problem and
+        it now says so, on the whole screen, with the command that fixes it.
+        """
+        with ui.card().classes(_PANEL_CLASSES):
+            # The server's own sentence is the heading rather than an extra line
+            # under a heading of my own: "This terminal is not authorised"
+            # beneath "This terminal is no longer authorised" said the same
+            # thing twice and buried the part that helps. It also keeps the
+            # distinction the API draws between an unknown token and a revoked
+            # one, which want different responses from staff.
+            ui.label(self._rejected or "This terminal is not authorised").classes(
+                "text-3xl font-bold mb-6"
+            )
+            # True of both cases the heading can carry. Saying "its token does
+            # not match any terminal" here was wrong for a revoked one, where
+            # the token matches perfectly well and an owner switched it off.
+            ui.label(
+                "This happens when the database is reset or rebuilt after the "
+                "token was issued, or when an owner revokes the terminal. "
+                "Either way it needs enrolling again."
+            ).classes("text-lg mb-6")
+            ui.label("A member of staff can fix it by running:").classes("text-lg font-semibold")
+            ui.label("./scripts/setup.sh").classes("text-lg font-mono mt-2")
+            ui.label("scripts\\setup.cmd  (on Windows)").classes("text-lg font-mono mt-1")
+            ui.label(
+                "That re-enrols this terminal and updates .env. Then restart the "
+                "application — the token is read once, at startup."
+            ).classes("text-lg mt-4")
 
     def _render_phone(self) -> None:
         """Ask for a phone number, with a keypad to type it on."""
@@ -187,6 +249,8 @@ class KioskScreen:
                 try:
                     result = await self._client.post("/kiosk/lookup", {"phone": self._digits})
                 except ApiError as exc:
+                    if self._is_device_rejected(exc):
+                        return
                     message.set_text(str(exc))
                     continue_button.set_enabled(True)
                     return
@@ -225,6 +289,8 @@ class KioskScreen:
                         {"phone": self._digits, "full_name": name.value.strip()},
                     )
                 except ApiError as exc:
+                    if self._is_device_rejected(exc):
+                        return
                     message.set_text(str(exc))
                     return
 
@@ -307,6 +373,8 @@ class KioskScreen:
                         },
                     )
                 except ApiError as exc:
+                    if self._is_device_rejected(exc):
+                        return
                     # A plate already on file usually means the customer is at
                     # the wrong record, so the API's message is shown as-is.
                     message.set_text(str(exc))
@@ -369,6 +437,8 @@ class KioskScreen:
                 try:
                     self._job = await self._client.post("/kiosk/jobs", body)
                 except ApiError as exc:
+                    if self._is_device_rejected(exc):
+                        return
                     message.set_text(str(exc))
                     return
 
@@ -405,6 +475,8 @@ class KioskScreen:
                 try:
                     reasons = await self._client.get_list("/kiosk/visit-reasons")
                 except ApiError as exc:
+                    if self._is_device_rejected(exc):
+                        return
                     message.set_text(str(exc))
                     return
                 options.clear()

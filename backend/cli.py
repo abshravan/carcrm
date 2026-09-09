@@ -11,6 +11,7 @@ Usage::
     python -m backend.cli list-users
     python -m backend.cli purge-expired-tokens
     python -m backend.cli enrol-kiosk --name "Reception tablet"
+    python -m backend.cli kiosk-status
     python -m backend.cli seed-demo
 """
 
@@ -20,13 +21,17 @@ import argparse
 import asyncio
 import getpass
 import logging
+import os
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 
+from dotenv import dotenv_values
 from pydantic import ValidationError as PydanticValidationError
 
 from backend import demo
 from backend.core.config import get_settings
+from backend.core.device_token import hash_device_token
 from backend.core.exceptions import AppError
 from backend.core.logging import configure_logging
 from backend.database.session import Database
@@ -48,6 +53,11 @@ from backend.services.kiosk import KioskService
 from backend.services.vehicle import VehicleService
 
 logger = logging.getLogger(__name__)
+
+# The frontend setting the kiosk reads its token from. Named here as a string
+# rather than imported: backend must not depend on frontend, and this is the one
+# place the two have to agree on a spelling.
+KIOSK_TOKEN_VARIABLE = "CARCRM_UI_KIOSK_TOKEN"
 
 
 async def _create_user(email: str, full_name: str, role: str, password: str | None) -> int:
@@ -159,6 +169,70 @@ async def _enrol_kiosk(name: str, location: str | None) -> int:
     return 0
 
 
+def _kiosk_token() -> str | None:
+    """Return the kiosk token, from the environment or failing that from .env.
+
+    The .env fallback matters because this command is most useful to someone
+    diagnosing a kiosk that is turning customers away, and they will run it in
+    an ordinary shell where nothing has been exported. Reading only os.environ
+    would answer "not enrolled" for a terminal that is enrolled perfectly well,
+    which is a worse answer than none.
+
+    The environment wins when both are set, matching how pydantic-settings
+    resolves it for the running application — including when a stale exported
+    value is the actual cause of the trouble.
+    """
+    from_environment = os.environ.get(KIOSK_TOKEN_VARIABLE)
+    if from_environment:
+        return from_environment
+
+    env_file = Path.cwd() / ".env"
+    if not env_file.is_file():
+        return None
+    return dotenv_values(env_file).get(KIOSK_TOKEN_VARIABLE) or None
+
+
+async def _kiosk_status() -> int:
+    """Report whether the configured kiosk token still works.
+
+    Exists because a terminal that has been configured but whose token the
+    server no longer recognises is invisible until a customer walks up to it and
+    is turned away. Setup uses this to re-enrol automatically; a person can run
+    it to find out why a kiosk is refusing people.
+
+    Returns:
+        0 when the token authenticates, 1 when it is missing or rejected.
+    """
+    token = _kiosk_token()
+    if not token:
+        print(  # noqa: T201
+            f"No {KIOSK_TOKEN_VARIABLE} is set, in the environment or in .env — "
+            "this terminal is not enrolled."
+        )
+        return 1
+
+    settings = get_settings()
+    database = Database(settings)
+    try:
+        async for session in database.session():
+            devices = KioskDeviceRepository(session)
+            device = await devices.get_by_token_hash(hash_device_token(token))
+            if device is None:
+                print(  # noqa: T201
+                    f"The {KIOSK_TOKEN_VARIABLE} in the environment matches no terminal on "
+                    "this server. The database was most likely reset after the token was "
+                    "issued."
+                )
+                return 1
+            if not device.is_active:
+                print(f"Terminal '{device.name}' has been revoked.")  # noqa: T201
+                return 1
+            print(f"Terminal '{device.name}' is enrolled and its token is valid.")  # noqa: T201
+    finally:
+        await database.dispose()
+    return 0
+
+
 async def _seed_demo(password: str | None) -> int:
     """Populate a local database with a workshop mid-week. Returns an exit code."""
     settings = get_settings()
@@ -184,8 +258,14 @@ async def _seed_demo(password: str | None) -> int:
 
             if result.kiosk_token:
                 print()  # noqa: T201
-                print("  Kiosk terminal — export this, then open /kiosk:")  # noqa: T201
+                # Deliberately not "export this". The setup script writes it to
+                # .env, and an exported copy in someone's shell outlives the
+                # next --reset — the environment beats .env in pydantic-settings,
+                # so the stale export silently wins and the kiosk turns
+                # customers away with a token that looks correct in the file.
+                print("  Kiosk terminal — put this in .env, then open /kiosk:")  # noqa: T201
                 print(f"    CARCRM_UI_KIOSK_TOKEN={result.kiosk_token}")  # noqa: T201
+                print("    (scripts/setup.sh has already done this for you)")  # noqa: T201
 
             if result.jobs:
                 print()  # noqa: T201
@@ -233,6 +313,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    subparsers.add_parser(
+        "kiosk-status",
+        help=f"Check whether the {KIOSK_TOKEN_VARIABLE} in the environment still works",
+    )
     subparsers.add_parser("list-users", help="List staff accounts")
     subparsers.add_parser("purge-expired-tokens", help="Delete expired refresh tokens")
     return parser
@@ -253,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_enrol_kiosk(args.name, args.location))
     if args.command == "seed-demo":
         return asyncio.run(_seed_demo(args.password))
+    if args.command == "kiosk-status":
+        return asyncio.run(_kiosk_status())
 
     return 1  # pragma: no cover - argparse rejects unknown commands first
 
